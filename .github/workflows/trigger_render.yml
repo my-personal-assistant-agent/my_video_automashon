@@ -1,1 +1,44 @@
-
+name: Bangla Shorts Pipeline
+on:
+  schedule:
+    - cron: "0 14 * * *"    # নতুন ভিডিও: বাংলাদেশ রাত ৮টা
+    - cron: "30 15 * * *"   # বাকি কাজ থাকলে
+    - cron: "0 19 * * *"    # বাকি কাজ থাকলে
+  workflow_dispatch:
+concurrency:
+  group: video-pipeline
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: আগের অসম্পূর্ণ কাজ ফিরিয়ে আনা
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            video_engine/job
+            video_engine/history.json
+            video_engine/.tiktok_refresh
+          key: state-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: state-
+      - name: ভিডিও বানানো ও আপলোড
+        env:
+          APP_ENV: ${{ secrets.APP_ENV }}
+          MODE: ${{ (github.event_name == 'schedule' && github.event.schedule != '0 14 * * *') && 'resume' || 'new' }}
+        run: |
+          printf '%s\n' "$APP_ENV" | tr -d '\r' > video_engine/.env
+          bash video_engine/run.sh
+      - name: কাজের অবস্থা সেভ রাখা
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            video_engine/job
+            video_engine/history.json
+            video_engine/.tiktok_refresh
+          key: state-${{ github.run_id }}-${{ github.run_attempt }}
