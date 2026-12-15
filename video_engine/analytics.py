@@ -1,0 +1,70 @@
+"""সব প্ল্যাটফর্মের ফল সংগ্রহ, রিপোর্ট আর পরামর্শ"""
+import os, json, time, datetime
+import requests
+import store, providers, uploaders
+
+E = os.environ.get
+
+def youtube(vid):
+    from google.oauth2.credentials import Credentials
+    from googleapiclient.discovery import build
+    creds = Credentials(None, refresh_token=E("YOUTUBE_REFRESH_TOKEN"), client_id=E("YOUTUBE_CLIENT_ID"),
+                        client_secret=E("YOUTUBE_CLIENT_SECRET"),
+                        token_uri="https://oauth2.googleapis.com/token")
+    items = build("youtube", "v3", credentials=creds, cache_discovery=False).videos().list(
+        part="statistics", id=vid).execute()["items"]
+    out = dict(items[0]["statistics"]) if items else {}
+    try:
+        rep = build("youtubeAnalytics", "v2", credentials=creds, cache_discovery=False).reports().query(
+            ids="channel==MINE", startDate="2026-01-01", endDate=datetime.date.today().isoformat(),
+            metrics="estimatedMinutesWatched,averageViewDuration", filters=f"video=={vid}").execute()
+        if rep.get("rows"):
+            out["minutes_watched"], out["avg_watch_seconds"] = rep["rows"][0]
+    except Exception as e:
+        out["watch_time_error"] = uploaders.safe(e)
+    return out
+
+def meta(url, **params):
+    params["access_token"] = E("FB_PAGE_TOKEN")
+    data = uploaders.check(requests.get(url, params=params, timeout=60))["data"]
+    return {d["name"]: d["values"][0]["value"] for d in data}
+
+def facebook(vid):
+    return meta(f"{uploaders.graph()}/{vid}/video_insights")
+
+def instagram(mid):
+    return meta(f"{uploaders.graph()}/{mid}/insights",
+                metric="views,reach,likes,comments,saved,shares,"
+                       "ig_reels_avg_watch_time,ig_reels_video_view_total_time")
+
+FETCH = {"YouTube": youtube, "Facebook": facebook, "Instagram": instagram}
+
+def run():
+    if not store.enabled():
+        print("HF_TOKEN/HF_REPO নেই, বিশ্লেষণ বাদ")
+        return
+    rows = []
+    for name, rec in store.records():
+        stats = {}
+        for platform, vid in rec.get("ids", {}).items():
+            try:
+                stats[platform] = FETCH[platform](vid)
+            except Exception as e:
+                stats[platform] = {"error": uploaders.safe(e)}
+        rec["stats"] = stats
+        rec["checked_at"] = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())
+        store.put(name, rec)
+        rows.append({k: rec.get(k) for k in ("title", "mood", "lines", "posted_at", "stats")})
+    if not rows:
+        print("এখনো কোনো ভিডিও নেই")
+        return
+    report = providers.gemini_json(
+        "You analyse short-video performance. Use only the numbers given; an error or missing value "
+        "means unknown, not zero. Say when data is too small for conclusions. Times ending in "
+        "watch_time are milliseconds. Return JSON: summary_bn (Bangla), suggestions (list of "
+        "English instructions for the next script), preferred_moods (list), topic_ideas (list, "
+        "Bangla). Data: " + json.dumps(rows, ensure_ascii=False))
+    report["date"] = datetime.date.today().isoformat()
+    store.put(f"reports/{report['date']}.json", report)
+    store.put("reports/latest.json", report)
+    uploaders.notify("📊 রিপোর্ট\n\n" + str(report.get("summary_bn", "")))

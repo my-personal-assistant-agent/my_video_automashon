@@ -1,6 +1,7 @@
 import os, re, time, requests
 
 E = os.environ.get
+IDS = {}
 TT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".tiktok_refresh")
 
 def safe(err):
@@ -31,6 +32,7 @@ def youtube(path, title, caption, tags):
     res = None
     while res is None:
         _, res = req.next_chunk(num_retries=3)
+    IDS["YouTube"] = res["id"]
     return f"https://youtube.com/shorts/{res['id']}"
 
 def graph():
@@ -49,6 +51,7 @@ def facebook(path, title, caption, tags):
     check(requests.post(url, data={
         "upload_phase": "finish", "video_id": s["video_id"], "video_state": "PUBLISHED",
         "title": title, "description": caption, "access_token": token}, timeout=120))
+    IDS["Facebook"] = s["video_id"]
     return f"পাঠানো হয়েছে, Facebook প্রসেস করছে (video id {s['video_id']})"
 
 def instagram(path, title, caption, tags):
@@ -69,6 +72,7 @@ def instagram(path, title, caption, tags):
         raise RuntimeError("প্রসেসিং টাইমআউট")
     p = check(requests.post(f"{graph()}/{ig}/media_publish", timeout=60,
                             data={"creation_id": c["id"], "access_token": token}))
+    IDS["Instagram"] = p["id"]
     return f"পাবলিশ হয়েছে (media id {p['id']})"
 
 def tiktok(path, title, caption, tags):
@@ -133,6 +137,7 @@ def publish_all(path, data, status, save):
         try:
             result = fn(path, data["title"], caption, tags)
             status[name] = "done:" + result
+            status["id_" + name] = IDS.get(name)
             report.append(f"✅ {name}: {result}")
         except (requests.RequestException, OSError) as e:
             report.append(f"⚠️ {name}: সংযোগ সমস্যা, অ্যাপে গিয়ে দেখুন ({safe(e)})")

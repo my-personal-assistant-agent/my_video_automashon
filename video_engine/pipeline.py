@@ -1,8 +1,7 @@
 import os, sys, json, time, shutil, random, asyncio, subprocess
-from urllib.parse import quote
 import requests, edge_tts
 from PIL import Image, ImageOps, ImageDraw, ImageFont, ImageFilter, features
-import uploaders, auto
+import uploaders, auto, providers, store, analytics
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 OUTBOX = os.path.join(BASE, "outbox")
@@ -37,45 +36,38 @@ def past_titles():
         return []
 
 def make_script():
-    model = os.environ.get("GEMINI_MODEL") or "gemini-3.5-flash-lite"
+    report, titles = {}, past_titles()
+    try:
+        if store.enabled():
+            report = store.latest_report()
+            titles += [r.get("title") for _, r in store.records()]
+    except Exception as e:
+        print("HF পড়া যায়নি:", type(e).__name__)
+    advice = {k: report.get(k) for k in ("suggestions", "preferred_moods", "topic_ideas")}
     prompt = (
-        f"Pick a fresh topic yourself, vary the mood, and avoid these past titles: {past_titles()}. Write an ORIGINAL Bangla poetic short video (never quote existing "
-        "songs or poems). Return JSON: title (Bangla), description (2-3 Bangla sentences), "
+        f"Pick a fresh topic yourself and avoid these past titles: {titles[-40:]}. "
+        f"Advice from past performance (follow sensibly, keep variety): {json.dumps(advice, ensure_ascii=False)}. "
+        "Write an ORIGINAL Bangla poetic short video (never quote existing songs or poems). "
+        "Return JSON: title (Bangla), description (2-3 Bangla sentences), "
         "hashtags (8 words, no #), mood (one of: " + ", ".join(MOODS) + "), lines (4 to 5 poetic "
         "Bangla lines, 3-6 words each), image_prompt_en (one cinematic vertical scene matching the "
         "topic and mood; describe subject, clothing, setting, light; adults only, no real people).")
     def call():
-        r = requests.post(
-            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-            headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"]},
-            json={"contents": [{"parts": [{"text": prompt}]}],
-                  "generationConfig": {"responseMimeType": "application/json"}},
-            timeout=90)
-        r.raise_for_status()
-        data = json.loads(r.json()["candidates"][0]["content"]["parts"][0]["text"])
+        data = providers.gemini_json(prompt)
         assert data["title"] and data["lines"] and data["image_prompt_en"]
         if data.get("mood") not in MOODS:
             data["mood"] = "romantic"
         with open(HISTORY, "w", encoding="utf-8") as f:
             json.dump(past_titles() + [data["title"]], f, ensure_ascii=False)
         return data
-    return retry(call)
+    return retry(call, 2)
 
 def make_image(prompt, seed, path):
     text = (f"{prompt}, cinematic portrait photography, 85mm, shallow depth of field, moody film "
             "color grading, soft light, highly detailed, no text, no watermark")
-    def call():
-        r = requests.get(
-            "https://gen.pollinations.ai/image/" + quote(text, safe=""),
-            params={"model": os.environ.get("IMAGE_MODEL") or "flux", "width": W, "height": H, "seed": seed},
-            headers={"Authorization": f"Bearer {os.environ['POLLINATIONS_API_KEY']}"},
-            timeout=180)
-        r.raise_for_status()
-        with open(path, "wb") as f:
-            f.write(r.content)
-        with Image.open(path) as im:
-            ImageOps.fit(im.convert("RGB"), (W, H), Image.LANCZOS).save(path, "PNG")
-    retry(call)
+    source = providers.image(text, seed, path)
+    if source == "gradient":
+        uploaders.notify("⚠️ ছবির সব উৎস ব্যর্থ, সাধারণ ব্যাকগ্রাউন্ড ব্যবহার হলো")
 
 def make_voice(text, mood, path):
     """অডিওর সাথে প্রতিটা শব্দের শুরুর সময় (path + .json) সেভ করে"""
@@ -260,6 +252,12 @@ def run_job():
         complete, report = uploaders.publish_all(final, data, state["status"], lambda: save(state))
         uploaders.notify(f"🎬 {data['title']}\n\n" + "\n".join(report), final)
         if complete:
+            if store.enabled():
+                stamp = time.strftime("%Y%m%d_%H%M%S", time.gmtime())
+                store.save_video(final, stamp, {
+                    "title": data["title"], "mood": data["mood"], "lines": data["lines"],
+                    "description": data.get("description"), "posted_at": stamp,
+                    "ids": {k[3:]: v for k, v in state["status"].items() if k.startswith("id_") and v}})
             finish()
         return complete
     except Exception as e:
@@ -274,7 +272,13 @@ def main():
     ok = True
     if had_pending:            # আগে বাকি কাজ শেষ
         ok = run_job()
-    if os.environ.get("MODE") != "resume" and not os.path.exists(STATE):
+    if os.environ.get("MODE") == "analyze":
+        try:
+            analytics.run()
+        except Exception as e:
+            uploaders.notify(f"❌ বিশ্লেষণ ব্যর্থ: {uploaders.safe(e)}")
+            ok = False
+    elif not os.path.exists(STATE):
         ok = run_job() and ok  # তারপর নতুন ভিডিও
     sys.exit(0 if ok else 1)
 
