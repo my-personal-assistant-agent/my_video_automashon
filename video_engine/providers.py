@@ -16,10 +16,10 @@ def numbered(*names, count=3):
             out.append(values)
     return out
 
-def gemini_json(prompt):
+def gemini_json(prompt, parts=None, model=None):
     global _last
     keys = [k for k, in numbered("GEMINI_API_KEY")]
-    model = E("GEMINI_MODEL") or "gemini-3.5-flash-lite"
+    model = model or E("GEMINI_MODEL") or "gemini-3.5-flash-lite"
     error = "কোনো GEMINI_API_KEY নেই"
     for attempt in range(len(keys) * 2):
         time.sleep(max(0, _last + GAP - time.time()))
@@ -29,7 +29,7 @@ def gemini_json(prompt):
             r = requests.post(
                 f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
                 headers={"x-goog-api-key": keys[n]},
-                json={"contents": [{"parts": [{"text": prompt}]}],
+                json={"contents": [{"parts": (parts or []) + [{"text": prompt}]}],
                       "generationConfig": {"responseMimeType": "application/json"}},
                 timeout=90)
             if r.ok:
@@ -79,3 +79,10 @@ def image(text, seed, path, size=(1080, 1920)):
             print(f"ছবি: {name} ব্যর্থ ({type(e).__name__})")
     gradient(seed, path)
     return "gradient"
+
+def vision_model():
+    return E("GEMINI_VISION_MODEL") or "gemini-3.7-flash"
+
+def image_part(path):
+    with open(path, "rb") as f:
+        return {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(f.read()).decode()}}

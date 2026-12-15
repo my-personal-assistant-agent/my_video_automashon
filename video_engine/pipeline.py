@@ -1,7 +1,7 @@
-import os, sys, json, time, shutil, random, asyncio, subprocess
+import os, sys, json, hashlib, time, shutil, random, asyncio, subprocess
 import requests, edge_tts
 from PIL import Image, ImageOps, ImageDraw, ImageFont, ImageFilter, features
-import uploaders, auto, providers, store, analytics
+import uploaders, auto, providers, store, analytics, agent, knowledge
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 OUTBOX = os.path.join(BASE, "outbox")
@@ -35,43 +35,17 @@ def past_titles():
     except (OSError, ValueError):
         return []
 
-def make_script():
-    report, titles = {}, past_titles()
-    try:
-        if store.enabled():
-            report = store.latest_report()
-            titles += [r.get("title") for _, r in store.records()]
-    except Exception as e:
-        print("HF পড়া যায়নি:", type(e).__name__)
-    advice = {k: report.get(k) for k in ("suggestions", "preferred_moods", "topic_ideas")}
-    prompt = (
-        f"Pick a fresh topic yourself and avoid these past titles: {titles[-40:]}. "
-        f"Advice from past performance (follow sensibly, keep variety): {json.dumps(advice, ensure_ascii=False)}. "
-        "Write an ORIGINAL Bangla poetic short video (never quote existing songs or poems). "
-        "Return JSON: title (Bangla), description (2-3 Bangla sentences), "
-        "hashtags (8 words, no #), mood (one of: " + ", ".join(MOODS) + "), lines (4 to 5 poetic "
-        "Bangla lines, 3-6 words each), image_prompt_en (one cinematic vertical scene matching the "
-        "topic and mood; describe subject, clothing, setting, light; adults only, no real people).")
-    def call():
-        data = providers.gemini_json(prompt)
-        assert data["title"] and data["lines"] and data["image_prompt_en"]
-        if data.get("mood") not in MOODS:
-            data["mood"] = "romantic"
-        with open(HISTORY, "w", encoding="utf-8") as f:
-            json.dump(past_titles() + [data["title"]], f, ensure_ascii=False)
-        return data
-    return retry(call, 2)
-
-def make_image(prompt, seed, path):
-    text = (f"{prompt}, cinematic portrait photography, 85mm, shallow depth of field, moody film "
-            "color grading, soft light, highly detailed, no text, no watermark")
+def make_image(text, seed, path):
     source = providers.image(text, seed, path)
     if source == "gradient":
         uploaders.notify("⚠️ ছবির সব উৎস ব্যর্থ, সাধারণ ব্যাকগ্রাউন্ড ব্যবহার হলো")
 
-def make_voice(text, mood, path):
+ENERGY = {"calm": ("-15%", "-2Hz"), "normal": ("-4%", "+0Hz"), "lively": ("+6%", "+2Hz")}
+
+def make_voice(text, mood, energy, path):
     """অডিওর সাথে প্রতিটা শব্দের শুরুর সময় (path + .json) সেভ করে"""
-    voice, rate, pitch = MOODS[mood][:3]
+    voice = MOODS[mood][0]
+    rate, pitch = ENERGY[energy]
     async def run():
         times = []
         com = edge_tts.Communicate(text, voice, rate=rate, pitch=pitch, boundary="WordBoundary")
@@ -93,14 +67,14 @@ def duration(path):
 
 def word_pngs(words, color, prefix, mood):
     """শব্দগুলো উপরে ও নিচে দুই ভাগে সাজানো; প্রতিটা শব্দের আলাদা স্বচ্ছ লেয়ার"""
-    font = ImageFont.truetype(auto.font_path(mood, FONT), 112)
+    font = ImageFont.truetype(auto.font_path(mood, FONT) if os.environ.get("FANCY_FONT") else FONT, 124)
     probe = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
     half = (len(words) + 1) // 2
     pos = []
     for group, y in ((words[:half], 330), (words[half:], 1280)):
         rows, row = [], []
         for w in group:
-            if row and probe.textlength(" ".join(row + [w]), font=font) > W - 180:
+            if row and probe.textlength(" ".join(row + [w]), font=font) > W - 140:
                 rows.append(row)
                 row = []
             row.append(w)
@@ -121,6 +95,67 @@ def word_pngs(words, color, prefix, mood):
         paths.append(f"{prefix}_{i}.png")
         shadow.save(paths[-1])
     return paths
+
+SANS = "/usr/share/fonts/truetype/noto/NotoSansBengali-Bold.ttf"
+CAMERA = {
+    "zoom_in":   ("min(1.0+0.0006*on,1.12)", "iw/2-(iw/zoom/2)"),
+    "zoom_out":  ("max(1.12-0.0006*on,1.0)", "iw/2-(iw/zoom/2)"),
+    "pan_left":  ("1.1", "(iw-iw/zoom)*(1-on/{n})"),
+    "pan_right": ("1.1", "(iw-iw/zoom)*on/{n}"),
+    "static":    ("1.0", "iw/2-(iw/zoom/2)"),
+}
+
+def caption_png(text, emphasis, path):
+    """গাঢ় গোলাকার বাক্সে সাদা লেখা, মূল শব্দ হলুদ"""
+    font = ImageFont.truetype(SANS if os.path.exists(SANS) else FONT, 72)
+    probe = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
+    space, rows, row = probe.textlength(" ", font=font), [], []
+    for w in text.split():
+        width = sum(probe.textlength(x, font=font) for x in row + [w]) + space * len(row)
+        if row and width > 820:
+            rows.append(row)
+            row = []
+        row.append(w)
+    rows.append(row)
+    line_h, pad = 112, 44
+    box_w = max(sum(probe.textlength(x, font=font) for x in r) + space * (len(r) - 1) for r in rows) + pad * 2
+    box_h = line_h * len(rows) + pad
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    x0, y0 = (W - box_w) / 2, 1560 - box_h
+    d.rounded_rectangle((x0, y0, x0 + box_w, y0 + box_h), radius=36, fill=(10, 10, 20, 190))
+    for r, row in enumerate(rows):
+        x = (W - (sum(probe.textlength(w, font=font) for w in row) + space * (len(row) - 1))) / 2
+        for w in row:
+            hot = any(e and e in w for e in emphasis)
+            d.text((x, y0 + pad / 2 + r * line_h), w, font=font, fill=(255, 214, 10) if hot else (255, 255, 255))
+            x += probe.textlength(w, font=font) + space
+    img.save(path)
+
+def render_explainer(scene, img, img_end, audio, out):
+    dur = duration(audio) + 0.35
+    n = max(int(dur * FPS), 1)
+    z, x = CAMERA[scene["camera"]]
+    cam = (f"scale=1620:2880:flags=lanczos,zoompan=z='{z}':x='{x.format(n=n)}':"
+           f"y='ih/2-(ih/zoom/2)':d={n}:s={W}x{H}:fps={FPS}")
+    cap = out + ".cap.png"
+    caption_png(scene["narration_bn"], scene["emphasis"], cap)
+    inputs = ["-i", img, "-i", audio, "-framerate", str(FPS), "-loop", "1", "-t", f"{dur:.2f}", "-i", cap]
+    graph = [f"[0:v]{cam}[a]"]
+    last = "a"
+    if img_end:                                   # আগে/পরে: মাঝপথে ক্রসফেড
+        inputs += ["-i", img_end]
+        graph += [f"[3:v]{cam},format=rgba,fade=t=in:st={dur * 0.45:.2f}:d=0.4:alpha=1[b]",
+                  "[a][b]overlay=eof_action=pass[ab]"]
+        last = "ab"
+    tr = {"flash": ",fade=t=in:d=0.12:color=white", "fade": ",fade=t=in:d=0.3",
+          "blur": ",boxblur=14:2:enable='lt(t,0.2)'", "cut": ""}[scene["transition"]]
+    graph += [f"[2:v]format=rgba,fade=t=in:st=0.1:d=0.2:alpha=1[c]",
+              f"[{last}][c]overlay=eof_action=repeat,format=yuv420p{tr}[v]"]
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *inputs, "-filter_complex", ";".join(graph),
+                    "-map", "[v]", "-map", "1:a", "-af", "apad", "-t", f"{dur:.2f}", "-r", str(FPS),
+                    "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", out], check=True)
 
 def render_line(img, audio, text, mood, out, idx, start):
     color, grade = MOODS[mood][3:]
@@ -192,23 +227,42 @@ def save(state):
         json.dump(state, f, ensure_ascii=False)
     os.replace(STATE + ".part", STATE)
 
+MAX_REVIEWS = 2
+
+def key(*parts):
+    return hashlib.md5("|".join(map(str, parts)).encode()).hexdigest()[:10]
+
 def build(state):
-    data, clips, start = state["script"], [], 0.0
-    mood = data["mood"]
-    img = os.path.join(JOB, "bg.png")
-    if not os.path.exists(img):
-        make_image(data["image_prompt_en"], state["seed"], img + ".part")
-        os.replace(img + ".part", img)
+    """শুধু বদলে যাওয়া দৃশ্য আবার তৈরি হয়; বাকিগুলো ক্যাশ থেকে আসে"""
+    plan, clips = state["script"], []
+    fmt, mood, energy, bible = plan["format"], plan["mood"], plan["energy"], plan["style_bible"]
+    look = ("flat 2D vector cartoon illustration, thick clean outlines, bright simple background, "
+            "expressive characters" if fmt == "explainer" else
+            "cinematic photography, 85mm, shallow depth of field, moody film colour grading, soft light")
     auto.overlays(JOB, state["seed"])
-    for i, line in enumerate(data["lines"]):
-        aud, clip = os.path.join(JOB, f"{i}.mp3"), os.path.join(JOB, f"{i}.mp4")
+    imgs = {}
+    def picture(i, prompt):
+        path = os.path.join(JOB, f"img_{key(bible, prompt, state['seed'])}.png")
+        if not os.path.exists(path):
+            make_image(f"{bible}. {prompt}. {look}, vertical composition, no text, no watermark",
+                       state["seed"], path + ".part")
+            os.replace(path + ".part", path)
+        return path
+    for i, sc in enumerate(plan["scenes"]):
+        img = imgs[sc["image_ref"]] if sc.get("image_ref") is not None else picture(i, sc["image_prompt_en"])
+        imgs[i] = img
+        end = picture(i, sc["image_prompt_end_en"]) if sc.get("image_prompt_end_en") else None
+        aud = os.path.join(JOB, f"aud_{key(sc['narration_bn'], mood, energy)}.mp3")
         if not os.path.exists(aud):
-            make_voice(line, mood, aud)
+            make_voice(sc["narration_bn"], mood, energy, aud)
+        clip = os.path.join(JOB, f"clip_{key(fmt, i, json.dumps(sc, ensure_ascii=False), img, end, aud, mood)}.mp4")
         if not os.path.exists(clip):
-            part = os.path.join(JOB, f"{i}.part.mp4")
-            render_line(img, aud, line, mood, part, i, start)
+            part = clip + ".part.mp4"
+            if fmt == "explainer":
+                render_explainer(sc, img, end, aud, part)
+            else:
+                render_line(img, aud, sc["narration_bn"], mood, part, i, 0.0)
             os.replace(part, clip)
-        start += duration(clip)
         clips.append(clip)
     final = os.path.join(JOB, "final.mp4")
     if not os.path.exists(final):
@@ -217,7 +271,38 @@ def build(state):
         part = os.path.join(JOB, "final.part.mp4")
         add_music(voice, mood, part)
         os.replace(part, final)
-    return final
+    return final, clips
+
+def produce(state):
+    """রেন্ডার, নিজে দেখা, ভুল ধরা, সংশোধন: সর্বোচ্চ MAX_REVIEWS বার"""
+    state.setdefault("rounds", 0)
+    while True:
+        final, clips = build(state)
+        if state["rounds"] >= MAX_REVIEWS or state.get("approved"):
+            return final
+        try:
+            verdict = agent.review(state["script"], clips, JOB)
+        except Exception as e:
+            print("যাচাই চলেনি, এভাবেই পাঠানো হবে:", uploaders.safe(e))
+            state["approved"] = True
+            save(state)
+            return final
+        state["rounds"] += 1
+        state.setdefault("verdicts", []).append(verdict)
+        if verdict.get("approved") or not verdict.get("issues"):
+            state["approved"] = True
+        else:
+            try:
+                state["script"] = agent.revise(state["script"], verdict["issues"])
+                for f in ("final.mp4", "voice.mp4"):
+                    if os.path.exists(os.path.join(JOB, f)):
+                        os.remove(os.path.join(JOB, f))
+            except Exception as e:
+                print("সংশোধন চলেনি:", uploaders.safe(e))
+                state["approved"] = True
+        save(state)
+        if state.get("approved"):
+            return build(state)[0]
 
 def finish():
     final = os.path.join(JOB, "final.mp4")
@@ -231,14 +316,25 @@ def finish():
 def run_job():
     if os.path.exists(STATE):
         with open(STATE, encoding="utf-8") as f:
-            if "lines" not in json.load(f)["script"]:   # পুরোনো ফরম্যাটের জব বাদ
+            if "format" not in json.load(f)["script"]:   # পুরোনো ফরম্যাটের জব বাদ
                 shutil.rmtree(JOB)
     if os.path.exists(STATE):
         with open(STATE, encoding="utf-8") as f:
             state = json.load(f)
     else:
         os.makedirs(JOB, exist_ok=True)
-        state = {"script": make_script(), "seed": random.randint(1, 10**6),
+        titles = past_titles()
+        report = {}
+        try:
+            if store.enabled():
+                report = store.latest_report()
+                titles += [r.get("title") for _, r in store.records()]
+        except Exception as e:
+            print("HF পড়া যায়নি:", type(e).__name__)
+        plan = agent.make_plan(titles, report)
+        with open(HISTORY, "w", encoding="utf-8") as f:
+            json.dump(past_titles() + [plan["title"]], f, ensure_ascii=False)
+        state = {"script": plan, "seed": random.randint(1, 10**6),
                  "status": {}, "attempts": 0}
     state["attempts"] += 1
     save(state)
@@ -248,14 +344,16 @@ def run_job():
             uploaders.notify(f"⚠️ {MAX_ATTEMPTS} বার চেষ্টার পরও অসম্পূর্ণ, বাদ দিলাম: {data['title']}")
             finish()
             return True
-        final = build(state)
+        final = produce(state)
+        data = state["script"]
         complete, report = uploaders.publish_all(final, data, state["status"], lambda: save(state))
         uploaders.notify(f"🎬 {data['title']}\n\n" + "\n".join(report), final)
         if complete:
             if store.enabled():
                 stamp = time.strftime("%Y%m%d_%H%M%S", time.gmtime())
                 store.save_video(final, stamp, {
-                    "title": data["title"], "mood": data["mood"], "lines": data["lines"],
+                    "title": data["title"], "mood": data["mood"], "format": data["format"], "lines": data["lines"],
+                    "plan": data["scenes"], "review": [v.get("score") for v in state.get("verdicts", [])],
                     "description": data.get("description"), "posted_at": stamp,
                     "ids": {k[3:]: v for k, v in state["status"].items() if k.startswith("id_") and v}})
             finish()
@@ -278,6 +376,10 @@ def main():
         except Exception as e:
             uploaders.notify(f"❌ বিশ্লেষণ ব্যর্থ: {uploaders.safe(e)}")
             ok = False
+        try:
+            knowledge.run()
+        except Exception as e:
+            uploaders.notify(f"❌ শেখার ধাপ ব্যর্থ: {uploaders.safe(e)}")
     elif not os.path.exists(STATE):
         ok = run_job() and ok  # তারপর নতুন ভিডিও
     sys.exit(0 if ok else 1)

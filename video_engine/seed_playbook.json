@@ -1,0 +1,37 @@
+{
+  "principles": [
+    "The first 2 seconds must pose a curiosity gap or a surprising claim; never open with scenery or a greeting.",
+    "One idea per scene; a new visual every 2 to 4 seconds keeps attention.",
+    "Build a pattern (a list of similar things) and then break it with a twist in the last scene.",
+    "Show captions for every spoken sentence and highlight the one key word in each.",
+    "The last line must land emotionally or reveal the twist; end the video within 25 to 40 seconds.",
+    "Use concrete everyday details of Bengal life instead of abstract words.",
+    "Keep one consistent character and colour palette across all scenes."
+  ],
+  "formats": {
+    "explainer": {
+      "when_to_use": "story with a pattern and a twist, relatable situation, a 'things that can be fixed but...' style escalation",
+      "structure": "6-12 scenes; 2-3 scenes establish the pattern, the next scenes escalate it, the final scene breaks it with an emotional twist",
+      "scene_seconds": "2 to 4",
+      "visual": "flat 2D vector cartoon, thick clean outlines, bright simple backgrounds, one recurring character, a before and after image for change-of-state moments",
+      "text": "dark rounded caption box at the lower third, white text, key word in yellow",
+      "voice": "lively",
+      "mood": "story"
+    },
+    "poem": {
+      "when_to_use": "emotional poem or confession about love, loss, longing or hope",
+      "structure": "5-8 short lines; the first line is a hook; the last line lands the feeling; reuse one or two strong images",
+      "scene_seconds": "3 to 5",
+      "visual": "cinematic portrait or landscape, moody colour grade, slow zoom, colour and black-and-white cuts",
+      "text": "words appear one by one in warm gold in the upper and lower thirds",
+      "voice": "calm",
+      "mood": "romantic"
+    }
+  },
+  "avoid": [
+    "clichéd nature words (green leaves, gentle breeze, new dawn)",
+    "lines that fit any poem",
+    "more than 9 words in one caption",
+    "copying any existing script, song or poem"
+  ]
+}
