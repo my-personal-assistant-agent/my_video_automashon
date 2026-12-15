@@ -1,13 +1,14 @@
-# একবারের সেটআপ (এরপর সব স্বয়ংক্রিয়)
+# সেটআপ
+1. সবকিছু private GitHub রিপোতে রাখুন।
+2. `video_engine/.env.example` পূরণ করে পুরো লেখা `APP_ENV` Secret-এ দিন।
+3. Actions → Run workflow।
 
-1. এই ফোল্ডারের সবকিছু একটা **private** GitHub রিপোতে আপলোড করুন (`.github` সহ)।
-2. Settings → Secrets and variables → Actions-এ শুধু `APP_ENV` দিন (`video_engine/.env.example` পূরণ করে)।
-3. Actions → Run workflow চাপুন।
+# সময়সূচি (বাংলাদেশ)
+- বিকেল ৫টা: বাকি কাজ শেষ করা, ফল দেখা, রিপোর্ট ও পরামর্শ HF Dataset-এ লেখা।
+- রাত ৮টা: রিপোর্ট পড়ে নতুন ভিডিও, আপলোড, HF-এ সংরক্ষণ।
 
-Lightning AI লাগে না। সবকিছু GitHub Actions-এ চলে।
-
-## প্ল্যাটফর্মের সীমাবদ্ধতা
-- YouTube: API অডিট পাসের আগে ভিডিও private থাকতে পারে। পরে `YOUTUBE_PRIVACY=public` দিন। OAuth অ্যাপ "In production" করুন।
-- TikTok (ঐচ্ছিক): ইনবক্সে যায়, নিজে Post চাপতে হয়।
-- Facebook Page ও Instagram Business অ্যাকাউন্ট লাগে। টোকেন বাতিল হলে `APP_ENV` আপডেট করতে হবে।
-- YouTube refresh token পেতে কম্পিউটারে একবার `video_engine/get_youtube_token.py` চালাতে হবে।
+# অনুমতি
+- HF: Write token; dataset নিজে থেকেই private তৈরি হয়।
+- YouTube: Data API ও Analytics API চালু করে `get_youtube_token.py` দিয়ে নতুন token নিন।
+- Meta: আগের অনুমতির সাথে `read_insights`, `instagram_manage_insights`।
+- TikTok-এর ফল সংগ্রহ হয় না।
