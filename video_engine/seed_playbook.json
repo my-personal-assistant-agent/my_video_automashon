@@ -1,37 +1,58 @@
 {
+ "general": {
   "principles": [
-    "The first 2 seconds must pose a curiosity gap or a surprising claim; never open with scenery or a greeting.",
-    "One idea per scene; a new visual every 2 to 4 seconds keeps attention.",
-    "Build a pattern (a list of similar things) and then break it with a twist in the last scene.",
-    "Show captions for every spoken sentence and highlight the one key word in each.",
-    "The last line must land emotionally or reveal the twist; end the video within 25 to 40 seconds.",
-    "Use concrete everyday details of Bengal life instead of abstract words.",
-    "Keep one consistent character and colour palette across all scenes."
+   "The first 2 seconds must pose a curiosity gap or surprising claim; never open with scenery or a greeting.",
+   "One idea per scene; a new visual every 2 to 4 seconds.",
+   "Build a pattern, then break it with a twist in the last scene.",
+   "Show a caption for every spoken sentence and highlight the key word.",
+   "End where the feeling is strongest; say only what is needed and leave the rest unsaid.",
+   "Use concrete everyday details of Bengal life instead of abstract words.",
+   "Keep one consistent character and colour palette.",
+   "Voice emotion should change on purpose: build gradually for tension, jump suddenly for shock.",
+   "Background music stays soft and ducks under the voice."
   ],
-  "formats": {
-    "explainer": {
-      "when_to_use": "story with a pattern and a twist, relatable situation, a 'things that can be fixed but...' style escalation",
-      "structure": "6-12 scenes; 2-3 scenes establish the pattern, the next scenes escalate it, the final scene breaks it with an emotional twist",
-      "scene_seconds": "2 to 4",
-      "visual": "flat 2D vector cartoon, thick clean outlines, bright simple backgrounds, one recurring character, a before and after image for change-of-state moments",
-      "text": "dark rounded caption box at the lower third, white text, key word in yellow",
-      "voice": "lively",
-      "mood": "story"
-    },
-    "poem": {
-      "when_to_use": "emotional poem or confession about love, loss, longing or hope",
-      "structure": "5-8 short lines; the first line is a hook; the last line lands the feeling; reuse one or two strong images",
-      "scene_seconds": "3 to 5",
-      "visual": "cinematic portrait or landscape, moody colour grade, slow zoom, colour and black-and-white cuts",
-      "text": "words appear one by one in warm gold in the upper and lower thirds",
-      "voice": "calm",
-      "mood": "romantic"
-    }
-  },
   "avoid": [
-    "clichéd nature words (green leaves, gentle breeze, new dawn)",
-    "lines that fit any poem",
-    "more than 9 words in one caption",
-    "copying any existing script, song or poem"
+   "clichéd nature words",
+   "lines that fit any poem",
+   "captions over 9 words",
+   "copying any existing script, song or poem"
   ]
+ },
+ "by_mode": {
+  "explainer": {
+   "hooks": [
+    "start with a surprising claim or a pattern that invites 'what is the catch?'"
+   ],
+   "middle": [
+    "escalate the pattern in 3-5 quick beats, one fact per beat"
+   ],
+   "endings": [
+    "break the pattern with an emotional twist in the last 5 seconds"
+   ],
+   "length_seconds": "25-40",
+   "voice": "lively, rising intensity toward the twist, a pause before it",
+   "music": "soft, light",
+   "visuals": "flat 2D cartoon, one recurring character, before/after crossfade for change moments",
+   "evergreen_or_timely": "evergreen"
+  },
+  "poem": {
+   "hooks": [
+    "first line is a personal confession or question"
+   ],
+   "middle": [
+    "two or three concrete images, one feeling"
+   ],
+   "endings": [
+    "last line lands the feeling; leave the rest unsaid"
+   ],
+   "length_seconds": "20-30",
+   "voice": "calm to tender, slow, gentle sadness",
+   "music": "very soft pad",
+   "visuals": "cinematic, slow zoom, colour and black-and-white cuts",
+   "evergreen_or_timely": "evergreen"
+  }
+ },
+ "occasions": {},
+ "timing": "",
+ "hook_patterns": []
 }

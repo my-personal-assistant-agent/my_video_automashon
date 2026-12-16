@@ -16,10 +16,10 @@ def numbered(*names, count=3):
             out.append(values)
     return out
 
-def gemini_json(prompt, parts=None, model=None):
+def gemini_call(model, body):
+    """key ঘোরানো ও গতিসীমাসহ যেকোনো Gemini অনুরোধ"""
     global _last
     keys = [k for k, in numbered("GEMINI_API_KEY")]
-    model = model or E("GEMINI_MODEL") or "gemini-3.5-flash-lite"
     error = "কোনো GEMINI_API_KEY নেই"
     for attempt in range(len(keys) * 2):
         time.sleep(max(0, _last + GAP - time.time()))
@@ -28,17 +28,22 @@ def gemini_json(prompt, parts=None, model=None):
         try:
             r = requests.post(
                 f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                headers={"x-goog-api-key": keys[n]},
-                json={"contents": [{"parts": (parts or []) + [{"text": prompt}]}],
-                      "generationConfig": {"responseMimeType": "application/json"}},
-                timeout=90)
+                headers={"x-goog-api-key": keys[n]}, json=body, timeout=120)
             if r.ok:
-                return json.loads(r.json()["candidates"][0]["content"]["parts"][0]["text"])
+                return r.json()
             error = f"key {n + 1}: HTTP {r.status_code}"
-        except (requests.RequestException, KeyError, ValueError) as e:
+            if r.status_code == 400:      # অনুরোধই ভুল, key বদলে লাভ নেই
+                break
+        except (requests.RequestException, ValueError) as e:
             error = f"key {n + 1}: {type(e).__name__}"
         print("Gemini", error)
     raise RuntimeError(f"Gemini ব্যর্থ ({error})")
+
+def gemini_json(prompt, parts=None, model=None):
+    model = model or E("GEMINI_MODEL") or "gemini-3.5-flash-lite"
+    data = gemini_call(model, {"contents": [{"parts": (parts or []) + [{"text": prompt}]}],
+                               "generationConfig": {"responseMimeType": "application/json"}})
+    return json.loads(data["candidates"][0]["content"]["parts"][0]["text"])
 
 def cloudflare(account, token, text, seed, path):
     r = requests.post(

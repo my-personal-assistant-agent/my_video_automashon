@@ -11,11 +11,11 @@ FONTS = {"romantic": "galada/Galada-Regular.ttf", "sad": "galada/Galada-Regular.
          "story": "atma/Atma-SemiBold.ttf"}
 
 def font_path(mood, fallback):
-    path = os.path.join(BASE, "fonts", os.path.basename(FONTS[mood]))
+    path = os.path.join(BASE, "fonts", os.path.basename(FONTS.get(mood, FONTS["story"])))
     if not os.path.exists(path):
         try:
             os.makedirs(os.path.dirname(path), exist_ok=True)
-            r = requests.get(GF + FONTS[mood], timeout=60)
+            r = requests.get(GF + FONTS.get(mood, FONTS["story"]), timeout=60)
             r.raise_for_status()
             with open(path + ".part", "wb") as f:
                 f.write(r.content)
@@ -31,7 +31,9 @@ MUSIC = {"romantic": (57, [(0, 4, 7), (9, 12, 16), (5, 9, 12), (7, 11, 14)], 3.2
          "sad": (57, [(0, 3, 7), (8, 12, 15), (3, 7, 10), (10, 14, 17)], 4.0, 3),
          "motivational": (60, [(0, 4, 7), (7, 11, 14), (9, 12, 16), (5, 9, 12)], 2.0, 6),
          "devotional": (50, [(0, 7, 12), (5, 12, 17), (0, 7, 12), (7, 14, 19)], 5.0, 1),
-         "story": (60, [(0, 4, 7), (5, 9, 12), (9, 12, 16), (7, 11, 14)], 2.8, 4)}
+         "story": (60, [(0, 4, 7), (5, 9, 12), (9, 12, 16), (7, 11, 14)], 2.8, 3),
+         "thriller": (52, [(0, 3, 6), (1, 4, 8), (0, 3, 6), (-2, 1, 5)], 4.0, 1),
+         "funny": (62, [(0, 4, 7), (5, 9, 12), (7, 11, 14), (0, 4, 7)], 1.6, 4)}
 
 def make_music(mood, seconds, out, seed):
     """নিজস্ব সিন্থ মিউজিক, তাই অন্যের গান ব্যবহার করতে হয় না"""
@@ -53,10 +55,11 @@ def make_music(mood, seconds, out, seed):
     for i in range(int(seconds / step) + 1):
         chord = chords[i % len(chords)]
         for iv in chord:
-            add(i * step, root + iv, step + 0.6, 0.12, 0.8, 8)
+            add(i * step, root + iv, step + 0.6, 0.10, 1.2, 8)
         for k in range(density):
-            add(i * step + k * step / density, root + 12 + rng.choice(chord), 1.6, 0.16, 0.01, 0.5)
-    mix = mix / (np.abs(mix).max() or 1) * 0.7
+            add(i * step + k * step / density, root + 12 + rng.choice(chord), 1.6, 0.05, 0.03, 0.4)
+    mix = np.convolve(mix, np.ones(10) / 10, mode="same")   # তীক্ষ্ণ উচ্চ স্বর কমানো
+    mix = mix / (np.abs(mix).max() or 1) * 0.6
     with wave.open(out, "wb") as w:
         w.setnchannels(1)
         w.setsampwidth(2)

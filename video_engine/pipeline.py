@@ -1,7 +1,7 @@
 import os, sys, json, hashlib, time, shutil, random, asyncio, subprocess
 import requests, edge_tts
 from PIL import Image, ImageOps, ImageDraw, ImageFont, ImageFilter, features
-import uploaders, auto, providers, store, analytics, agent, knowledge
+import uploaders, auto, providers, store, analytics, agent, knowledge, voice
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 OUTBOX = os.path.join(BASE, "outbox")
@@ -24,6 +24,8 @@ MOODS = {
     "motivational": ("bn-BD-PradeepNeural", "-6%", "+0Hz", (255, 190, 30), "eq=saturation=1.1:contrast=1.12:brightness=-0.05"),
     "devotional":   ("bn-BD-PradeepNeural", "-18%", "-3Hz", (255, 220, 120), "eq=saturation=0.9:brightness=-0.05,colorbalance=gm=.05"),
     "story":        ("bn-BD-NabanitaNeural", "-10%", "+0Hz", (255, 255, 255), "eq=saturation=1.0:brightness=-0.05"),
+    "thriller":     ("bn-BD-PradeepNeural", "+0%", "-2Hz", (255, 235, 235), "eq=saturation=0.7:contrast=1.15:brightness=-0.12,colorbalance=rs=.06"),
+    "funny":        ("bn-BD-NabanitaNeural", "+6%", "+2Hz", (255, 235, 80), "eq=saturation=1.25:brightness=0.02"),
 }
 
 HISTORY = os.path.join(BASE, "history.json")
@@ -39,26 +41,6 @@ def make_image(text, seed, path):
     source = providers.image(text, seed, path)
     if source == "gradient":
         uploaders.notify("⚠️ ছবির সব উৎস ব্যর্থ, সাধারণ ব্যাকগ্রাউন্ড ব্যবহার হলো")
-
-ENERGY = {"calm": ("-15%", "-2Hz"), "normal": ("-4%", "+0Hz"), "lively": ("+6%", "+2Hz")}
-
-def make_voice(text, mood, energy, path):
-    """অডিওর সাথে প্রতিটা শব্দের শুরুর সময় (path + .json) সেভ করে"""
-    voice = MOODS[mood][0]
-    rate, pitch = ENERGY[energy]
-    async def run():
-        times = []
-        com = edge_tts.Communicate(text, voice, rate=rate, pitch=pitch, boundary="WordBoundary")
-        with open(path + ".part", "wb") as f:
-            async for c in com.stream():
-                if c["type"] == "audio":
-                    f.write(c["data"])
-                elif c["type"] == "WordBoundary":
-                    times.append([c["text"], c["offset"] / 1e7])
-        with open(path + ".json", "w", encoding="utf-8") as f:
-            json.dump(times, f, ensure_ascii=False)
-        os.replace(path + ".part", path)
-    retry(lambda: asyncio.run(run()))
 
 def duration(path):
     out = subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration",
@@ -133,7 +115,7 @@ def caption_png(text, emphasis, path):
     img.save(path)
 
 def render_explainer(scene, img, img_end, audio, out):
-    dur = duration(audio) + 0.35
+    dur = duration(audio) + scene.get("pause_after", 0.35)
     n = max(int(dur * FPS), 1)
     z, x = CAMERA[scene["camera"]]
     cam = (f"scale=1620:2880:flags=lanczos,zoompan=z='{z}':x='{x.format(n=n)}':"
@@ -205,14 +187,14 @@ def concat(clips, out, tmp):
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", lst,
                     "-c", "copy", out], check=True)
 
-def add_music(video, mood, out):
+def add_music(video, mood, out, level=0.14):
     """কণ্ঠ চলার সময় মিউজিক নিজে থেকেই নিচু হয়"""
     dur = duration(video)
     music = out + ".wav"
     auto.make_music(mood, dur, music, int(dur * 1000))
     cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", video, "-i", music, "-filter_complex",
-           f"[0:a]asplit[v][key];[1:a]volume=0.4,afade=t=in:d=1,afade=t=out:st={max(dur - 2, 0):.2f}:d=2[m];"
-           "[m][key]sidechaincompress=threshold=0.03:ratio=5:release=500[d];"
+           f"[0:a]asplit[v][key];[1:a]volume={level},afade=t=in:d=1,afade=t=out:st={max(dur - 2, 0):.2f}:d=2[m];"
+           "[m][key]sidechaincompress=threshold=0.02:ratio=9:attack=5:release=700[d];"
            "[v][d]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5[a]"]
     cmd += ["-map", "0:v", "-map", "[a]", "-t", f"{dur:.2f}", "-c:v", "copy", "-c:a", "aac",
             "-b:a", "192k", "-ar", "48000", "-movflags", "+faststart", out]
@@ -235,11 +217,12 @@ def key(*parts):
 def build(state):
     """শুধু বদলে যাওয়া দৃশ্য আবার তৈরি হয়; বাকিগুলো ক্যাশ থেকে আসে"""
     plan, clips = state["script"], []
-    fmt, mood, energy, bible = plan["format"], plan["mood"], plan["energy"], plan["style_bible"]
+    fmt, mood, bible = plan["format"], plan["mood"], plan["style_bible"]
     look = ("flat 2D vector cartoon illustration, thick clean outlines, bright simple background, "
             "expressive characters" if fmt == "explainer" else
             "cinematic photography, 85mm, shallow depth of field, moody film colour grading, soft light")
     auto.overlays(JOB, state["seed"])
+    auds, engine = voice.synth_all(plan, JOB)
     imgs = {}
     def picture(i, prompt):
         path = os.path.join(JOB, f"img_{key(bible, prompt, state['seed'])}.png")
@@ -252,9 +235,7 @@ def build(state):
         img = imgs[sc["image_ref"]] if sc.get("image_ref") is not None else picture(i, sc["image_prompt_en"])
         imgs[i] = img
         end = picture(i, sc["image_prompt_end_en"]) if sc.get("image_prompt_end_en") else None
-        aud = os.path.join(JOB, f"aud_{key(sc['narration_bn'], mood, energy)}.mp3")
-        if not os.path.exists(aud):
-            make_voice(sc["narration_bn"], mood, energy, aud)
+        aud = auds[i]
         clip = os.path.join(JOB, f"clip_{key(fmt, i, json.dumps(sc, ensure_ascii=False), img, end, aud, mood)}.mp4")
         if not os.path.exists(clip):
             part = clip + ".part.mp4"
@@ -266,10 +247,10 @@ def build(state):
         clips.append(clip)
     final = os.path.join(JOB, "final.mp4")
     if not os.path.exists(final):
-        voice = os.path.join(JOB, "voice.mp4")
-        concat(clips, voice, JOB)
+        voice_mix = os.path.join(JOB, "voice.mp4")
+        concat(clips, voice_mix, JOB)
         part = os.path.join(JOB, "final.part.mp4")
-        add_music(voice, mood, part)
+        add_music(voice_mix, mood, part, 0.10 if plan["music_intensity"] == "soft" else 0.18)
         os.replace(part, final)
     return final, clips
 
@@ -281,7 +262,7 @@ def produce(state):
         if state["rounds"] >= MAX_REVIEWS or state.get("approved"):
             return final
         try:
-            verdict = agent.review(state["script"], clips, JOB)
+            verdict = agent.review(state["script"], clips, JOB, duration(final))
         except Exception as e:
             print("যাচাই চলেনি, এভাবেই পাঠানো হবে:", uploaders.safe(e))
             state["approved"] = True
@@ -353,7 +334,7 @@ def run_job():
                 stamp = time.strftime("%Y%m%d_%H%M%S", time.gmtime())
                 store.save_video(final, stamp, {
                     "title": data["title"], "mood": data["mood"], "format": data["format"], "lines": data["lines"],
-                    "plan": data["scenes"], "review": [v.get("score") for v in state.get("verdicts", [])],
+                    "plan": data["scenes"], "brief": data.get("brief"), "experiment": data.get("experiment", ""), "review": [v.get("score") for v in state.get("verdicts", [])],
                     "description": data.get("description"), "posted_at": stamp,
                     "ids": {k[3:]: v for k, v in state["status"].items() if k.startswith("id_") and v}})
             finish()
