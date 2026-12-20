@@ -50,6 +50,22 @@
    "music": "very soft pad",
    "visuals": "cinematic, slow zoom, colour and black-and-white cuts",
    "evergreen_or_timely": "evergreen"
+  },
+  "skit": {
+   "hooks": [
+    "open mid-conversation with a funny or alarming line, no introductions"
+   ],
+   "middle": [
+    "short back-and-forth lines of 3-7 words; each reply escalates or misunderstands"
+   ],
+   "endings": [
+    "last line is the punchline or a warm twist; cut right after it"
+   ],
+   "length_seconds": "20-35",
+   "voice": "different voice per character, lively, quick pauses, longer pause before the punchline",
+   "music": "very soft, playful",
+   "visuals": "toon format: 2-3 characters, expressive emotions, change setting only when the story moves",
+   "evergreen_or_timely": "evergreen"
   }
  },
  "occasions": {},

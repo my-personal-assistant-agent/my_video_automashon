@@ -2,7 +2,7 @@
 import os, json, random, datetime, subprocess
 import providers, store, knowledge, calendar_info, voice
 
-FORMATS = ("explainer", "poem")
+FORMATS = ("explainer", "poem", "toon")
 MODES = ("jokes_compilation", "explainer", "story", "poem", "skit", "motivation", "info")
 MOODS = ("romantic", "sad", "motivational", "devotional", "story", "thriller", "funny")
 CAMERAS = ("zoom_in", "zoom_out", "pan_left", "pan_right", "static")
@@ -35,15 +35,66 @@ SPEC = """Return JSON with this exact shape:
     "emphasis": [1-2 exact words copied from narration_bn],
     "camera": one of %s, "transition": one of %s}]}""" % (MOODS, EMOTIONS, CAMERAS, TRANSITIONS)
 
+SPEC_TOON = """Return JSON with this exact shape (format "toon": 2D cut-out cartoon characters whose arms, legs, face
+and mouth move while they talk; best for skits, jokes, dialogues and relatable situations):
+{"title": Bangla curiosity-inducing title,
+ "description": 2-3 Bangla sentences ending with a question for comments,
+ "hashtags": [8 words, no #],
+ "format": "toon",
+ "mood": one of %s,
+ "narrator": "female" or "male" (voice for narration lines),
+ "music_intensity": "soft" or "medium",
+ "target_seconds": number between 18 and 45,
+ "audience_feeling": the one feeling the viewer should have,
+ "share_trigger": why a viewer would share or tag a friend,
+ "experiment": empty string, or one sentence naming what is deliberately new,
+ "style_bible": English, optional short note about the setting/world,
+ "characters": [2 or 3 objects: {"id": short lowercase ascii id like "ma" or "boy",
+    "name": Bangla name, "look": English: age, clothes with colours, hair, glasses or beard if any,
+    "voice": "male" | "female" | "child" | "elder"}],
+ "scenes": [8 to 14 objects, each one spoken line:
+   {"speaker": a character id or "narrator",
+    "narration_bn": ONE natural spoken Bangla sentence of 3 to 9 words (shown as caption),
+    "speech_bn": same line written for text-to-speech (numbers spelled out, commas and "..." for pauses),
+    "emotion": one of %s,
+    "intensity": 0.1 to 1.0 (body language and voice both follow it),
+    "pause_after": 0 to 1.2 seconds,
+    "shot": [ids of the characters visible in this scene, at most 3],
+    "visual": English setting words, e.g. "room", "city street", "river", "forest", "night", "desert" or "day",
+    "emphasis": [1-2 exact words copied from narration_bn],
+    "transition": one of %s}]}
+Make the dialogue feel human: short reactions, interruptions, a running gag or a misunderstanding, and a
+final line that lands the twist. Characters react physically through emotion and intensity.""" % (MOODS, EMOTIONS, TRANSITIONS)
+
 BRIEF = """You are the director of a Bangla vertical short-video channel. Decide what to make today.
 Today is %s (Bangladesh). Upcoming occasions: %s. Currently trending video titles in Bangladesh: %s.
 Our latest performance advice: %s. Past titles to avoid repeating: %s.
 Think from the VIEWER's side: who scrolls past at night, what do they feel, what would they send to a friend?
 Use an occasion only if it fits naturally within its window; otherwise pick an evergreen topic.
 %s
-Return JSON: {topic, angle (what makes it fresh), content_mode: one of %s, format: "explainer" or "poem",
+Return JSON: {topic, angle (what makes it fresh), content_mode: one of %s, format: "explainer" (AI illustrations + captions) or "poem" (cinematic mood piece) or "toon" (moving 2D cartoon characters talking; skits, jokes, dialogue),
 target_seconds (18-45; shorter for jokes and sharp twists, longer for stories that need build-up),
 occasion (string or ""), keywords [up to 5 short words], why_now}"""
+
+def validate_toon(plan):
+    chars, seen = [], set()
+    for c in plan.get("characters", []):
+        cid = "".join(ch for ch in str(c.get("id", "")).lower() if ch.isalnum())[:12]
+        if cid and cid not in seen and cid != "narrator" and len(chars) < 3:
+            seen.add(cid)
+            chars.append({"id": cid, "name": str(c.get("name", cid))[:30], "look": str(c.get("look", ""))[:300],
+                          "voice": c.get("voice") if c.get("voice") in ("male", "female", "child", "elder") else "male"})
+    assert chars, "কোনো চরিত্র নেই"
+    plan["characters"] = chars
+    ids = [c["id"] for c in chars]
+    scenes = [s for s in plan["scenes"] if s.get("narration_bn")][:14]
+    assert len(scenes) >= 5, "খুব কম দৃশ্য"
+    for s in scenes:
+        s["speaker"] = s.get("speaker") if s.get("speaker") in ids else "narrator"
+        shot = [c for c in s.get("shot", []) if c in ids][:3]
+        s["shot"] = shot or ([s["speaker"]] if s["speaker"] in ids else ids[:1])
+        s["visual"] = str(s.get("visual", ""))[:80]
+    return scenes
 
 def validate(plan):
     assert plan.get("title") and isinstance(plan.get("scenes"), list)
@@ -52,8 +103,11 @@ def validate(plan):
     plan["narrator"] = plan.get("narrator") if plan.get("narrator") in ("female", "male") else "female"
     plan["music_intensity"] = plan.get("music_intensity") if plan.get("music_intensity") in ("soft", "medium") else "soft"
     plan["style_bible"] = str(plan.get("style_bible", ""))[:700]
-    scenes = [s for s in plan["scenes"] if s.get("narration_bn") and s.get("image_prompt_en")][:12]
-    assert len(scenes) >= 4, "খুব কম দৃশ্য"
+    if plan["format"] == "toon":
+        scenes = validate_toon(plan)
+    else:
+        scenes = [s for s in plan["scenes"] if s.get("narration_bn") and s.get("image_prompt_en")][:12]
+        assert len(scenes) >= 4, "খুব কম দৃশ্য"
     for i, s in enumerate(scenes):
         s["camera"] = s.get("camera") if s.get("camera") in CAMERAS else "zoom_in"
         s["transition"] = s.get("transition") if s.get("transition") in TRANSITIONS else "cut"
@@ -64,6 +118,9 @@ def validate(plan):
         except (TypeError, ValueError):
             s["intensity"], s["pause_after"] = 0.5, 0.35
         s["emphasis"] = [w for w in s.get("emphasis", []) if w in s["narration_bn"]][:2]
+        if plan["format"] == "toon":
+            s["image_ref"] = None
+            continue
         ref = s.get("image_ref")
         s["image_ref"] = ref if isinstance(ref, int) and 0 <= ref < i else None
         if s["image_ref"] is not None:
@@ -85,6 +142,7 @@ def make_plan(titles, report):
         json.dumps(calendar_info.upcoming(today), ensure_ascii=False),
         json.dumps(knowledge.trending(), ensure_ascii=False), json.dumps(advice, ensure_ascii=False),
         json.dumps(titles[-40:], ensure_ascii=False), mode, MODES))
+    spec = SPEC_TOON if brief.get("format") == "toon" else SPEC
     lessons = knowledge.retrieve(brief)
     context = {"playbook_part": knowledge.playbook_for(brief), "similar_successful_videos_patterns": lessons}
     draft = providers.gemini_json(
@@ -92,14 +150,14 @@ def make_plan(titles, report):
         "Hook within the first 2 seconds, say only what is needed, make the middle build, end where the feeling "
         "is strongest, and plan the voice emotion scene by scene. Original only; never copy any script, song or "
         f"poem.\nBrief: {json.dumps(brief, ensure_ascii=False)}\nKnowledge: {json.dumps(context, ensure_ascii=False)}\n"
-        + SPEC)
+        + spec)
     try:   # দ্বিতীয় ধাপ: দর্শকের চোখে কঠোর বিচার ও পুনর্লিখন
         plan = providers.gemini_json(
             "Judge this draft as a viewer scrolling Shorts: is the hook strong in 2 seconds, is the length right "
             f"for the target ({brief.get('target_seconds')} s), is there a real twist, any cliche, any caption "
             "over 9 words, does the last line hit, is the emotion arc believable (gradual or sudden on purpose), "
             "do image prompts match the narration and stay consistent? Fix every weakness and return the improved "
-            f"plan.\nDraft: {json.dumps(draft, ensure_ascii=False)}\n" + SPEC)
+            f"plan.\nDraft: {json.dumps(draft, ensure_ascii=False)}\n" + spec)
         plan = validate(plan)
     except Exception as e:
         print("সংশোধিত খসড়া চলেনি, প্রথমটা ব্যবহার হবে:", type(e).__name__)
@@ -140,7 +198,7 @@ def revise(plan, issues):
         f"You are the director. The reviewer found these problems:\n{json.dumps(issues, ensure_ascii=False)}\n"
         f"Current plan:\n{json.dumps({k: plan[k] for k in plan if k != 'lines'}, ensure_ascii=False)}\n"
         "Change ONLY the affected scenes and keep everything else identical so unchanged scenes need no "
-        f"re-rendering.\n{SPEC}")
+        f"re-rendering.\n{SPEC_TOON if plan['format'] == 'toon' else SPEC}")
     new = validate(new)
     new["brief"] = plan.get("brief")
     return new

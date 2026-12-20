@@ -76,17 +76,26 @@ def instagram(path, title, caption, tags):
     return f"পাবলিশ হয়েছে (media id {p['id']})"
 
 def tiktok(path, title, caption, tags):
+    import store
     refresh = E("TIKTOK_REFRESH_TOKEN")
-    if os.path.exists(TT_FILE):
-        refresh = open(TT_FILE).read().strip()
+    try:
+        if store.enabled():
+            refresh = store.get("state/tiktok.json")["refresh"]
+        elif os.path.exists(TT_FILE):
+            refresh = open(TT_FILE).read().strip()
+    except Exception:
+        pass
     tok = check(requests.post("https://open.tiktokapis.com/v2/oauth/token/", timeout=60, data={
         "client_key": E("TIKTOK_CLIENT_KEY"), "client_secret": E("TIKTOK_CLIENT_SECRET"),
         "grant_type": "refresh_token", "refresh_token": refresh}))
     if "access_token" not in tok:
         raise RuntimeError(tok.get("error_description", "টোকেন রিফ্রেশ ব্যর্থ"))
-    with open(TT_FILE, "w") as f:   # TikTok নতুন refresh token দিলে সেভ রাখা
-        f.write(tok["refresh_token"])
-    os.chmod(TT_FILE, 0o600)
+    if store.enabled():             # TikTok নতুন refresh token দিলে ব্যক্তিগত dataset-এ সেভ
+        store.put("state/tiktok.json", {"refresh": tok["refresh_token"]})
+    else:
+        with open(TT_FILE, "w") as f:
+            f.write(tok["refresh_token"])
+        os.chmod(TT_FILE, 0o600)
     size = os.path.getsize(path)
     if size > 64_000_000:
         raise RuntimeError("ভিডিও ৬৪MB-এর বড়")

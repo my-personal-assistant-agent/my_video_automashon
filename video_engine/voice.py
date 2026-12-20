@@ -18,8 +18,17 @@ EMOTIONS = {
     "shock":   ("stunned, abrupt, sharp", -4, 4, 6),
     "anger":   ("angry, tense, firm", 8, -2, 10),
 }
-GEMINI_VOICES = {"female": "Kore", "male": "Charon"}
-EDGE_VOICES = {"female": "bn-BD-NabanitaNeural", "male": "bn-BD-PradeepNeural"}
+GEMINI_VOICES = {"female": "Kore", "male": "Charon", "child": "Leda", "elder": "Gacrux"}
+EDGE_VOICES = {"female": "bn-BD-NabanitaNeural", "male": "bn-BD-PradeepNeural",
+               "child": "bn-BD-NabanitaNeural", "elder": "bn-BD-PradeepNeural"}
+EDGE_SHIFT = {"child": (4, 35), "elder": (-8, -8)}   # (গতি %, পিচ Hz) অতিরিক্ত
+
+def who(scene, plan):
+    """এই লাইন কে বলছে: চরিত্রের কণ্ঠধরন, নইলে বর্ণনাকারী"""
+    for c in plan.get("characters", []):
+        if c["id"] == scene.get("speaker"):
+            return c.get("voice", "male")
+    return plan["narrator"]
 
 def clean(text):
     text = re.sub(r"[\U00010000-\U0010ffff\u2600-\u27bf]", "", text)   # ইমোজি বাদ
@@ -41,7 +50,7 @@ def _gemini(scene, plan, path):
     data = providers.gemini_call(model, {
         "contents": [{"parts": [part]}],
         "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {"voiceConfig": {
-            "prebuiltVoiceConfig": {"voiceName": GEMINI_VOICES[plan["narrator"]]}}}}})
+            "prebuiltVoiceConfig": {"voiceName": GEMINI_VOICES[who(scene, plan)]}}}}})
     blob = data["candidates"][0]["content"]["parts"][0]
     pcm = __import__("base64").b64decode((blob.get("inlineData") or blob["inline_data"])["data"])
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "s16le", "-ar", "24000", "-ac", "1",
@@ -54,9 +63,12 @@ def _edge(scene, plan, path):
     import edge_tts
     name, k, style, rate, pitch, vol = delivery(scene)
     text = clean(scene.get("speech_bn") or scene["narration_bn"])
+    voice_kind = who(scene, plan)
+    extra_rate, extra_pitch = EDGE_SHIFT.get(voice_kind, (0, 0))
+    rate, pitch = rate + extra_rate, pitch + extra_pitch
     async def run():
         times = []
-        com = edge_tts.Communicate(text, EDGE_VOICES[plan["narrator"]], rate=f"{rate:+d}%",
+        com = edge_tts.Communicate(text, EDGE_VOICES[voice_kind], rate=f"{rate:+d}%",
                                    pitch=f"{pitch:+d}Hz", volume=f"{vol:+d}%", boundary="WordBoundary")
         with open(path + ".part", "wb") as f:
             async for c in com.stream():
@@ -85,7 +97,7 @@ def synth_all(plan, folder):
             paths = []
             for sc in plan["scenes"]:
                 name, k, *_ = delivery(sc)
-                path = os.path.join(folder, f"aud_{key(engine, plan['narrator'], sc.get('speech_bn') or sc['narration_bn'], name, k)}.mp3")
+                path = os.path.join(folder, f"aud_{key(engine, who(sc, plan), sc.get('speech_bn') or sc['narration_bn'], name, k)}.mp3")
                 if not os.path.exists(path):
                     (_gemini if engine == "gemini" else _edge)(sc, plan, path)
                 paths.append(path)

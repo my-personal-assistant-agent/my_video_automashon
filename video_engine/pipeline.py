@@ -1,7 +1,7 @@
 import os, sys, json, hashlib, time, shutil, random, asyncio, subprocess
 import requests, edge_tts
 from PIL import Image, ImageOps, ImageDraw, ImageFont, ImageFilter, features
-import uploaders, auto, providers, store, analytics, agent, knowledge, voice
+import uploaders, auto, providers, store, analytics, agent, knowledge, voice, toon
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 OUTBOX = os.path.join(BASE, "outbox")
@@ -87,7 +87,7 @@ CAMERA = {
     "static":    ("1.0", "iw/2-(iw/zoom/2)"),
 }
 
-def caption_png(text, emphasis, path):
+def caption_png(text, emphasis, path, bottom=1560):
     """গাঢ় গোলাকার বাক্সে সাদা লেখা, মূল শব্দ হলুদ"""
     font = ImageFont.truetype(SANS if os.path.exists(SANS) else FONT, 72)
     probe = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
@@ -104,7 +104,7 @@ def caption_png(text, emphasis, path):
     box_h = line_h * len(rows) + pad
     img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    x0, y0 = (W - box_w) / 2, 1560 - box_h
+    x0, y0 = (W - box_w) / 2, bottom - box_h
     d.rounded_rectangle((x0, y0, x0 + box_w, y0 + box_h), radius=36, fill=(10, 10, 20, 190))
     for r, row in enumerate(rows):
         x = (W - (sum(probe.textlength(w, font=font) for w in row) + space * (len(row) - 1))) / 2
@@ -214,17 +214,33 @@ MAX_REVIEWS = 2
 def key(*parts):
     return hashlib.md5("|".join(map(str, parts)).encode()).hexdigest()[:10]
 
-def build(state):
-    """শুধু বদলে যাওয়া দৃশ্য আবার তৈরি হয়; বাকিগুলো ক্যাশ থেকে আসে"""
-    plan, clips = state["script"], []
+def build_toon(state, plan, auds):
+    clips, studio = [], None
+    mood = plan["mood"]
+    for i, sc in enumerate(plan["scenes"]):
+        ids = toon.ids_for(plan, i)
+        prev = toon.ids_for(plan, i - 1) if i else []
+        sig = key("toon", i, json.dumps(sc, ensure_ascii=False), json.dumps(plan["characters"], ensure_ascii=False),
+                  ids, prev, auds[i], mood, state["seed"])
+        clip = os.path.join(JOB, f"clip_{sig}.mp4")
+        if not os.path.exists(clip):
+            studio = studio or toon.Studio(plan, state["seed"])
+            cap = clip + ".cap.png"
+            caption_png(sc["narration_bn"], sc["emphasis"], cap, bottom=1810)
+            part = clip + ".part.mp4"
+            studio.render(i, auds[i], sc["pause_after"], cap, part)
+            os.replace(part, clip)
+        clips.append(clip)
+    return clips
+
+def build_pictures(state, plan, auds):
+    clips, imgs = [], {}
     fmt, mood, bible = plan["format"], plan["mood"], plan["style_bible"]
     look = ("flat 2D vector cartoon illustration, thick clean outlines, bright simple background, "
             "expressive characters" if fmt == "explainer" else
             "cinematic photography, 85mm, shallow depth of field, moody film colour grading, soft light")
     auto.overlays(JOB, state["seed"])
-    auds, engine = voice.synth_all(plan, JOB)
-    imgs = {}
-    def picture(i, prompt):
+    def picture(prompt):
         path = os.path.join(JOB, f"img_{key(bible, prompt, state['seed'])}.png")
         if not os.path.exists(path):
             make_image(f"{bible}. {prompt}. {look}, vertical composition, no text, no watermark",
@@ -232,25 +248,31 @@ def build(state):
             os.replace(path + ".part", path)
         return path
     for i, sc in enumerate(plan["scenes"]):
-        img = imgs[sc["image_ref"]] if sc.get("image_ref") is not None else picture(i, sc["image_prompt_en"])
+        img = imgs[sc["image_ref"]] if sc.get("image_ref") is not None else picture(sc["image_prompt_en"])
         imgs[i] = img
-        end = picture(i, sc["image_prompt_end_en"]) if sc.get("image_prompt_end_en") else None
-        aud = auds[i]
-        clip = os.path.join(JOB, f"clip_{key(fmt, i, json.dumps(sc, ensure_ascii=False), img, end, aud, mood)}.mp4")
+        end = picture(sc["image_prompt_end_en"]) if sc.get("image_prompt_end_en") else None
+        clip = os.path.join(JOB, f"clip_{key(fmt, i, json.dumps(sc, ensure_ascii=False), img, end, auds[i], mood)}.mp4")
         if not os.path.exists(clip):
             part = clip + ".part.mp4"
             if fmt == "explainer":
-                render_explainer(sc, img, end, aud, part)
+                render_explainer(sc, img, end, auds[i], part)
             else:
-                render_line(img, aud, sc["narration_bn"], mood, part, i, 0.0)
+                render_line(img, auds[i], sc["narration_bn"], mood, part, i, 0.0)
             os.replace(part, clip)
         clips.append(clip)
+    return clips
+
+def build(state):
+    """শুধু বদলে যাওয়া দৃশ্য আবার তৈরি হয়; বাকিগুলো ক্যাশ থেকে আসে"""
+    plan = state["script"]
+    auds, engine = voice.synth_all(plan, JOB)
+    clips = build_toon(state, plan, auds) if plan["format"] == "toon" else build_pictures(state, plan, auds)
     final = os.path.join(JOB, "final.mp4")
     if not os.path.exists(final):
         voice_mix = os.path.join(JOB, "voice.mp4")
         concat(clips, voice_mix, JOB)
         part = os.path.join(JOB, "final.part.mp4")
-        add_music(voice_mix, mood, part, 0.10 if plan["music_intensity"] == "soft" else 0.18)
+        add_music(voice_mix, plan["mood"], part, 0.10 if plan["music_intensity"] == "soft" else 0.18)
         os.replace(part, final)
     return final, clips
 

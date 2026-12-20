@@ -7,3 +7,4 @@ google-auth-oauthlib
 numpy
 huggingface_hub
 hijri-converter
+opencv-python-headless
