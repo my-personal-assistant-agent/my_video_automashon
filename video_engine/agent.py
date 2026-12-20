@@ -5,7 +5,7 @@ import providers, store, knowledge, calendar_info, voice
 FORMATS = ("explainer", "poem", "toon")
 MODES = ("jokes_compilation", "explainer", "story", "poem", "skit", "motivation", "info")
 MOODS = ("romantic", "sad", "motivational", "devotional", "story", "thriller", "funny")
-CAMERAS = ("zoom_in", "zoom_out", "pan_left", "pan_right", "static")
+CAMERAS = ("zoom_in", "zoom_out", "pan_left", "pan_right", "tilt_up", "tilt_down", "static")
 TRANSITIONS = ("cut", "flash", "blur", "fade")
 EMOTIONS = tuple(voice.EMOTIONS)
 
@@ -195,10 +195,11 @@ def review(plan, clips, folder, total_seconds):
         "Return JSON: {score: 1-10, approved: true only if score >= 7, issues: [{scene: integer, problem: string, "
         "fix: string}]}. Only list real, fixable problems.", parts=parts, model=providers.vision_model())
 
-def revise(plan, issues):
+def revise(plan, issues, guide=None):
     new = providers.gemini_json(
         f"You are the director. The reviewer found these problems:\n{json.dumps(issues, ensure_ascii=False)}\n"
         f"Current plan:\n{json.dumps({k: plan[k] for k in plan if k != 'lines'}, ensure_ascii=False)}\n"
+        f"Motion guide for camera/transition choices (pick by the emotion of the line):\n{(guide or '')[:3500]}\n"
         "Change ONLY the affected scenes and keep everything else identical so unchanged scenes need no "
         f"re-rendering.\n{SPEC_TOON if plan['format'] == 'toon' else SPEC}")
     new = validate(new)

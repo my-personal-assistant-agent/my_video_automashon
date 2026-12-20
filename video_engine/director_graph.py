@@ -45,7 +45,8 @@ def ingest(s):
     except Exception as e:
         print("মালিকের নোট পড়া যায়নি:", uploaders.safe(e))
         directives = {}
-    extra = {"owner_directives": directives,
+    import motion
+    extra = {"owner_directives": directives, "motion_guide": motion.guide(),
              "variety_rule": "Recent videos are listed; this one must differ from them in at least two of: format, "
                              "mood, narrator, art style, music choice, hook type, pacing.",
              "recent_videos": fps[-6:]}
@@ -81,7 +82,7 @@ def judge_node(s):
     context = {"owner": s["directives"], "playbook": knowledge.playbook_for(plan.get("brief") or {}),
                "recent": s["fingerprints"],
                "spans": s.get("spans"), "lines": [sc.get("narration_bn") for sc in plan["scenes"]],
-               "cameras": [sc.get("camera") for sc in plan["scenes"]]}
+               "cameras": [sc.get("camera") for sc in plan["scenes"]], "scenes": plan["scenes"]}
     verdict = None
     for wait in (0, 90, 180):          # 503 সাধারণত সাময়িক: অপেক্ষা করে আবার, তবু না হলে থামা (পরের রানে এখান থেকেই চলবে)
         time.sleep(wait)
@@ -131,7 +132,8 @@ def advise(s):
     if fixable:
         keep = {k: plan.get(k) for k in ("look_en", "art_style", "music", "ambience", "brief")}
         try:
-            new = agent.revise(plan, [{"scene": i.get("scene"), "problem": i["problem"], "fix": i.get("fix")} for i in fixable])
+            new = agent.revise(plan, [{"scene": i.get("scene"), "problem": i["problem"], "fix": i.get("fix")} for i in fixable],
+                               s["extra"].get("motion_guide"))
             new.update({k: x for k, x in keep.items() if x is not None})
             plan = new
         except Exception as e:

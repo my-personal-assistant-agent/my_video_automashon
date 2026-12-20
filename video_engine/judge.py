@@ -1,6 +1,6 @@
 """নিরপেক্ষ বিচারক: নতুন এজেন্ট, পুরো ভিডিও (ছবি + শব্দ) দেখে ১০০-র মধ্যে নম্বর দেয়"""
 import os, re, json, base64, subprocess
-import providers, store
+import providers, store, motion
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 RUBRIC = {"hook": 15, "story_twist": 15, "visual_quality": 15, "voice_emotion": 10, "captions": 10,
@@ -85,6 +85,9 @@ def contact_sheets(video, spans, folder, per=6):
         sheets.append(out)
     return sheets
 
+def has_audio(video):
+    return any(x["codec_type"] == "audio" for x in probe(video)["streams"])
+
 def audio_report(video):
     """শব্দের মাপা তথ্য: LLM-কে 'শুনে অনুমান' করতে না বলে যা মাপা যায় তা মেপে দেওয়া"""
     r = subprocess.run(["ffmpeg", "-nostats", "-i", video, "-vn", "-af", "ebur128=peak=true,silencedetect=n=-38dB:d=0.35",
@@ -131,10 +134,13 @@ def evidence(video, context, folder):
     sheets = contact_sheets(video, spans, folder) if spans else []
     for n, sh in enumerate(sheets):
         parts += [{"text": f"Contact sheet {n + 1}: frames with their scene label and time."}, providers.image_part(sh)]
-    parts += [{"text": "The complete soundtrack (voice + music + ambience):"}, audio_part(video, folder)]
+    audible = has_audio(video)          # শব্দহীন ভিডিও এখানে ক্র্যাশ না করে হার্ড-চেকে ধরা পড়বে
+    if audible:
+        parts += [{"text": "The complete soundtrack (voice + music + ambience):"}, audio_part(video, folder)]
     facts = {"scenes": [{"scene": i, "from_s": a, "to_s": b, "spoken_line": lines[i] if i < len(lines) else None,
                          "camera_move": cams[i] if i < len(cams) else None} for i, (a, b) in enumerate(spans)],
-             "measured_audio": audio_report(video), "speech_recognised_by_asr": heard_text(video, folder)}
+             "measured_audio": audio_report(video) if audible else "NO AUDIO TRACK",
+             "speech_recognised_by_asr": heard_text(video, folder) if audible else None}
     return parts, facts
 
 PROMPT = """You are an independent, strict quality judge who has NOT seen how this video was made. %(howto)s Score each criterion from 0 up to its maximum. Be harsh and honest: 80 total means ready to
@@ -152,6 +158,10 @@ Criteria and maxima: %(rubric)s
 - distinctiveness: clearly different from the recent videos listed below, not a template repeat.
 - reference_fit: uses what the playbook and owner guidance ask for, without copying any source.
 - platform_fit: meets the platform requirements below.
+Motion: judge camera moves and transitions ONLY from the measured motion facts, using this guide. Check, scene by
+scene, that direction, distance, speed and timing fit the emotion of that scene's spoken line, that moves are visible
+(not under 1.5 %% travel), that nothing stops early, and that the transitions suit the story. Motion guide:
+%(guide)s
 Owner guidance: %(owner)s
 Playbook (relevant part): %(playbook)s
 Platform requirements: %(platform)s
@@ -170,6 +180,7 @@ def evaluate(video, topic, context, folder):
         with open(small, "rb") as f:
             parts = [{"inline_data": {"mime_type": "video/mp4", "data": base64.b64encode(f.read()).decode()}}]
         howto, facts = "Watch the whole video WITH its audio.", ""
+        ev = {}
     else:
         parts, ev = evidence(video, context, folder)
         howto = ("You get: contact sheets (one frame per scene plus the first 0.3 s hook frame), the soundtrack as audio, "
@@ -177,9 +188,17 @@ def evaluate(video, topic, context, folder):
                  "movement and do not penalise motion you cannot see). Listen to the audio for voice quality, background "
                  "sounds and mix. Trust the measured numbers over your hearing. If speech_recognised_by_asr is given, "
                  "compare it with spoken_line and report mispronounced or missing words.")
-        facts = "Measured facts (JSON): " + json.dumps(ev, ensure_ascii=False)[:6000]
+        facts = ""
+    lint = []
+    if context.get("spans"):                         # গতির মাপ: কোড দিয়ে, দুই মোডেই
+        try:
+            rep, lint = motion.analyze(video, context["spans"], context.get("scenes") or [])
+            ev["measured_motion"] = motion.compact(rep)
+            facts = "Measured facts (JSON): " + json.dumps(ev, ensure_ascii=False)[:9000]
+        except Exception as e:
+            print("গতি মাপা যায়নি:", type(e).__name__, str(e)[:80])
     v = providers.gemini_json(PROMPT % {
-        "howto": howto, "facts": facts,
+        "howto": howto, "facts": facts, "guide": motion.guide()[:4500],
         "rubric": json.dumps(RUBRIC), "owner": json.dumps(context.get("owner", {}), ensure_ascii=False),
         "playbook": json.dumps(context.get("playbook", {}), ensure_ascii=False)[:3500],
         "platform": platform_text(), "recent": json.dumps(context.get("recent", [])[-6:], ensure_ascii=False),
@@ -193,6 +212,6 @@ def evaluate(video, topic, context, folder):
     total = round(sum(scores.values()))
     if fails:
         total = min(total, 60)
-    issues = fails + [i for i in v.get("issues", []) if isinstance(i, dict) and i.get("problem")][:8]
+    issues = fails + lint[:6] + [i for i in v.get("issues", []) if isinstance(i, dict) and i.get("problem")][:8]
     return {"total": total, "scores": scores, "hard_failures": fails, "issues": issues,
             "needs": v.get("needs", [])[:3], "advice_bn": v.get("advice_bn", ""), "strengths": v.get("strengths", [])}

@@ -79,12 +79,14 @@ def word_pngs(words, color, prefix, mood):
     return paths
 
 SANS = "/usr/share/fonts/truetype/noto/NotoSansBengali-Bold.ttf"
-CAMERA = {
-    "zoom_in":   ("min(1.0+0.0006*on,1.12)", "iw/2-(iw/zoom/2)"),
-    "zoom_out":  ("max(1.12-0.0006*on,1.0)", "iw/2-(iw/zoom/2)"),
-    "pan_left":  ("1.1", "(iw-iw/zoom)*(1-on/{n})"),
-    "pan_right": ("1.1", "(iw-iw/zoom)*on/{n}"),
-    "static":    ("1.0", "iw/2-(iw/zoom/2)"),
+CAMERA = {      # (জুম, x, y): on = ফ্রেম নম্বর, n = মোট ফ্রেম
+    "zoom_in":   ("min(1.0+0.0006*on,1.12)", "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"),
+    "zoom_out":  ("max(1.12-0.0006*on,1.0)", "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"),
+    "pan_left":  ("1.1", "(iw-iw/zoom)*(1-on/{n})", "ih/2-(ih/zoom/2)"),
+    "pan_right": ("1.1", "(iw-iw/zoom)*on/{n}", "ih/2-(ih/zoom/2)"),
+    "tilt_up":   ("1.1", "iw/2-(iw/zoom/2)", "(ih-ih/zoom)*(1-on/{n})"),
+    "tilt_down": ("1.1", "iw/2-(iw/zoom/2)", "(ih-ih/zoom)*on/{n}"),
+    "static":    ("1.0", "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"),
 }
 
 def caption_png(text, emphasis, path, bottom=1560):
@@ -117,9 +119,9 @@ def caption_png(text, emphasis, path, bottom=1560):
 def render_explainer(scene, img, img_end, audio, out):
     dur = duration(audio) + scene.get("pause_after", 0.35)
     n = max(int(dur * FPS), 1)
-    z, x = CAMERA[scene["camera"]]
+    z, x, y = CAMERA[scene["camera"]]
     cam = (f"scale=1620:2880:flags=lanczos,zoompan=z='{z}':x='{x.format(n=n)}':"
-           f"y='ih/2-(ih/zoom/2)':d={n}:s={W}x{H}:fps={FPS}")
+           f"y='{y.format(n=n)}':d={n}:s={W}x{H}:fps={FPS}")
     cap = out + ".cap.png"
     caption_png(scene["narration_bn"], scene["emphasis"], cap)
     inputs = ["-i", img, "-i", audio, "-framerate", str(FPS), "-loop", "1", "-t", f"{dur:.2f}", "-i", cap]
