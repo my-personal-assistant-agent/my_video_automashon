@@ -130,10 +130,11 @@ def validate(plan):
     plan["lines"] = [s["narration_bn"] for s in scenes]
     return plan
 
-def make_plan(titles, report):
+def make_plan(titles, report, extra=None):
     today = datetime.date.today()
     explore = random.random() < 0.3      # ৩০% সময় ইচ্ছে করে নতুন কিছু পরীক্ষা
     advice = {k: report.get(k) for k in ("suggestions", "preferred_moods", "topic_ideas")}
+    advice.update(extra or {})
     mode = ("EXPERIMENT DAY: do not just follow the playbook. Deliberately try something new (a different hook "
             "type, structure, emotion arc or angle) that a viewer would still enjoy." if explore else
             "Follow what is proven, but add one fresh twist of your own.")
@@ -144,7 +145,8 @@ def make_plan(titles, report):
         json.dumps(titles[-40:], ensure_ascii=False), mode, MODES))
     spec = SPEC_TOON if brief.get("format") == "toon" else SPEC
     lessons = knowledge.retrieve(brief)
-    context = {"playbook_part": knowledge.playbook_for(brief), "similar_successful_videos_patterns": lessons}
+    context = {"playbook_part": knowledge.playbook_for(brief), "similar_successful_videos_patterns": lessons,
+               "owner_directives_and_variety_rules": extra or {}}
     draft = providers.gemini_json(
         "Write the full video plan for this brief, using the knowledge below as inspiration, not as a template. "
         "Hook within the first 2 seconds, say only what is needed, make the middle build, end where the feeling "

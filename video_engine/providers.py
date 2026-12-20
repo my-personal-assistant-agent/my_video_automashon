@@ -4,8 +4,24 @@ import requests
 from PIL import Image, ImageOps, ImageFilter
 
 E = os.environ.get
-GAP = 8.0          # দুই Gemini অনুরোধের মাঝে ৮ সেকেন্ড = মিনিটে সর্বোচ্চ ৮টা
-_last = 0.0
+import threading, collections
+# একটাই প্রবেশপথ: কণ্ঠ (TTS), বিচারক, পরিকল্পনা, শেখা: সব LLM কল এখান দিয়ে যায়।
+# - লক ধরা অবস্থায় অনুরোধ চলে, তাই একসাথে দুটো কল কখনো হয় না
+# - কোনো ৬০ সেকেন্ডের জানালায় সর্বোচ্চ RPM টা কল (ডিফল্ট ১০; তোমার সীমা ১১, তাই এক ধাপ নিচে)
+RPM = min(int(E("LLM_RPM") or 10), 11)
+WINDOW = 61.0      # ঘড়ির সামান্য গরমিলের জন্য ১ সেকেন্ড বাড়তি
+_lock = threading.Lock()
+_sent = collections.deque()
+
+def _wait_slot():
+    while True:
+        now = time.time()
+        while _sent and now - _sent[0] >= WINDOW:
+            _sent.popleft()
+        if len(_sent) < RPM:
+            _sent.append(now)
+            return
+        time.sleep(_sent[0] + WINDOW - now)
 
 def numbered(*names, count=3):
     """NAME, NAME_2, NAME_3 থেকে ভরা সেটগুলো"""
@@ -17,26 +33,27 @@ def numbered(*names, count=3):
     return out
 
 def gemini_call(model, body):
-    """key ঘোরানো ও গতিসীমাসহ যেকোনো Gemini অনুরোধ"""
-    global _last
+    """key ঘোরানোসহ যেকোনো Gemini অনুরোধ; ব্যর্থ চেষ্টাও সীমার হিসাবে গোনা হয়"""
     keys = [k for k, in numbered("GEMINI_API_KEY")]
     error = "কোনো GEMINI_API_KEY নেই"
-    for attempt in range(len(keys) * 2):
-        time.sleep(max(0, _last + GAP - time.time()))
-        _last = time.time()
-        n = attempt % len(keys)
-        try:
-            r = requests.post(
-                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                headers={"x-goog-api-key": keys[n]}, json=body, timeout=120)
-            if r.ok:
-                return r.json()
-            error = f"key {n + 1}: HTTP {r.status_code}"
-            if r.status_code == 400:      # অনুরোধই ভুল, key বদলে লাভ নেই
-                break
-        except (requests.RequestException, ValueError) as e:
-            error = f"key {n + 1}: {type(e).__name__}"
-        print("Gemini", error)
+    with _lock:
+        for attempt in range(len(keys) * 2):
+            _wait_slot()
+            n = attempt % len(keys)
+            try:
+                r = requests.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                    headers={"x-goog-api-key": keys[n]}, json=body, timeout=120)
+                if r.ok:
+                    return r.json()
+                error = f"key {n + 1}: HTTP {r.status_code}"
+                if r.status_code == 400:      # অনুরোধই ভুল, key বদলে লাভ নেই
+                    break
+                if r.status_code in (429, 503):
+                    time.sleep(20)            # সার্ভার চাপ দেখালে একটু থামা
+            except (requests.RequestException, ValueError) as e:
+                error = f"key {n + 1}: {type(e).__name__}"
+            print("Gemini", error)
     raise RuntimeError(f"Gemini ব্যর্থ ({error})")
 
 def gemini_json(prompt, parts=None, model=None):

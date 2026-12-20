@@ -187,12 +187,25 @@ def concat(clips, out, tmp):
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", lst,
                     "-c", "copy", out], check=True)
 
-def add_music(video, mood, out, level=0.14):
+def add_music(video, mood, out, level=0.14, music_plan=None):
     """কণ্ঠ চলার সময় মিউজিক নিজে থেকেই নিচু হয়"""
     dur = duration(video)
-    music = out + ".wav"
-    auto.make_music(mood, dur, music, int(dur * 1000))
-    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", video, "-i", music, "-filter_complex",
+    choice = (music_plan or {}).get("choice", "synth")
+    track = (music_plan or {}).get("path")
+    if choice == "library" and not (track and os.path.exists(track)):
+        print("লাইব্রেরি ট্র্যাক নেই, নিজস্ব মিউজিক ব্যবহার হবে")
+        choice = "synth"
+    if choice == "none":          # মিউজিক ছাড়া: শুধু কণ্ঠ, লাউডনেস ঠিক করে
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", video, "-af", "loudnorm=I=-14:TP=-1.5",
+                        "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+                        "-movflags", "+faststart", out], check=True)
+        return
+    if choice == "library":
+        music = track
+    else:
+        music = out + ".wav"
+        auto.make_music(mood, dur, music, int(dur * 1000))
+    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", video, "-stream_loop", "-1", "-i", music, "-filter_complex",
            f"[0:a]asplit[v][key];[1:a]volume={level},afade=t=in:d=1,afade=t=out:st={max(dur - 2, 0):.2f}:d=2[m];"
            "[m][key]sidechaincompress=threshold=0.02:ratio=9:attack=5:release=700[d];"
            "[v][d]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5[a]"]
@@ -236,7 +249,7 @@ def build_toon(state, plan, auds):
 def build_pictures(state, plan, auds):
     clips, imgs = [], {}
     fmt, mood, bible = plan["format"], plan["mood"], plan["style_bible"]
-    look = ("flat 2D vector cartoon illustration, thick clean outlines, bright simple background, "
+    look = plan.get("look_en") or ("flat 2D vector cartoon illustration, thick clean outlines, bright simple background, "
             "expressive characters" if fmt == "explainer" else
             "cinematic photography, 85mm, shallow depth of field, moody film colour grading, soft light")
     auto.overlays(JOB, state["seed"])
@@ -272,7 +285,7 @@ def build(state):
         voice_mix = os.path.join(JOB, "voice.mp4")
         concat(clips, voice_mix, JOB)
         part = os.path.join(JOB, "final.part.mp4")
-        add_music(voice_mix, plan["mood"], part, 0.10 if plan["music_intensity"] == "soft" else 0.18)
+        add_music(voice_mix, plan["mood"], part, 0.10 if plan["music_intensity"] == "soft" else 0.18, plan.get("music"))
         os.replace(part, final)
     return final, clips
 

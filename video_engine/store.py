@@ -39,3 +39,18 @@ def save_video(video, stamp, record):
     api().upload_file(path_or_fileobj=video, path_in_repo=f"videos/{stamp}.mp4",
                       repo_id=E("HF_REPO"), repo_type="dataset")
     put(f"records/{stamp}.json", record)
+
+def get_text(name):
+    path = hf_hub_download(E("HF_REPO"), name, repo_type="dataset", token=E("HF_TOKEN"), force_download=True)
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+def put_text(name, text):
+    api().upload_file(path_or_fileobj=io.BytesIO(text.encode()), path_in_repo=name,
+                      repo_id=E("HF_REPO"), repo_type="dataset")
+
+def save_held(video, stamp, record):
+    """মান ঊর্ধ্বসীমায় পৌঁছায়নি: আপলোড হয়নি, কিন্তু দেখার জন্য রাখা হলো"""
+    api().upload_file(path_or_fileobj=video, path_in_repo=f"held/{stamp}.mp4",
+                      repo_id=E("HF_REPO"), repo_type="dataset")
+    put(f"held/{stamp}.json", record)

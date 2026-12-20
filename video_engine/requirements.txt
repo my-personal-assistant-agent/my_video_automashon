@@ -8,3 +8,5 @@ numpy
 huggingface_hub
 hijri-converter
 opencv-python-headless
+langgraph>=0.6
+langgraph-checkpoint-sqlite

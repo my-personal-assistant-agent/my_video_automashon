@@ -59,13 +59,13 @@ def run():
         rec["stats"] = stats
         rec["checked_at"] = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())
         store.put(name, rec)
-        rows.append({k: rec.get(k) for k in ("title", "mood", "format", "brief", "experiment", "review", "lines", "posted_at", "stats")})
+        rows.append({k: rec.get(k) for k in ("title", "mood", "format", "brief", "experiment", "review", "judge", "lines", "posted_at", "stats")})
     if not rows:
         print("এখনো কোনো ভিডিও নেই")
         return
     report = providers.gemini_json(
         "You analyse short-video performance. Use only the numbers given; an error or missing value "
-        "means unknown, not zero. Say when data is too small for conclusions. Compare videos marked as experiments with normal ones. Times ending in "
+        "means unknown, not zero. Say when data is too small for conclusions. Compare videos marked as experiments with normal ones. Compare each video's judge.total (our pre-upload score) with its real results and say whether the judge is calibrated or over/under-rating. Times ending in "
         "watch_time are milliseconds. Return JSON: summary_bn (Bangla), suggestions (list of "
         "English instructions for the next script), preferred_moods (list), topic_ideas (list, "
         "Bangla). Data: " + json.dumps(rows, ensure_ascii=False))

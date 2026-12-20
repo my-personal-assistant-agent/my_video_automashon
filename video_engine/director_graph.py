@@ -1,0 +1,256 @@
+"""LangGraph পরিচালক: শেখা → সিদ্ধান্ত → রেন্ডার → নিরপেক্ষ বিচার → (সর্বোচ্চ ৩ বার সংশোধন) → আপলোড → যাচাই → স্মৃতি
+
+ঘুরন: judge ─(নম্বর ≥ সীমা)→ upload
+            ─(কম, চেষ্টা বাকি)→ advise → render → judge ...
+            ─(৩ বার শেষ)→ সেরা সংস্করণ ≥ সীমা হলে upload, নইলে hold (আপলোড নয়, জানানো)
+"""
+import os, sys, json, time, uuid, shutil, random
+from typing import TypedDict, Any
+import providers, store, knowledge, uploaders, human, design, judge, compliance, agent, analytics
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+THREAD = os.path.join(BASE, "graph_thread.json")
+CHECKPOINT = os.path.join(BASE, "graph_state.sqlite")
+E = os.environ.get
+
+def limits():
+    return int(E("REMAKE_LIMIT") or 3), float(E("PASS_SCORE") or 80)
+
+class S(TypedDict, total=False):
+    titles: list; report: dict; fingerprints: list; directives: dict; extra: dict
+    plan: dict; seed: int; attempt: int; video: str
+    verdict: dict; versions: list; best: dict
+    upload: dict; checks: dict; outcome: str
+
+def pipe():
+    import pipeline               # দেরিতে আনা: ভারী নির্ভরতা শুধু রেন্ডারের সময়
+    return pipeline
+
+# ---------------- নোড ----------------
+def ingest(s):
+    """আগের ফল, মালিকের নোট, গত ভিডিওগুলোর ছাপ: সব এক জায়গায়"""
+    p = pipe()
+    report, titles, fps = {}, p.past_titles(), []
+    try:
+        if store.enabled():
+            report = store.latest_report()
+            for _, r in store.records():
+                titles.append(r.get("title"))
+                if r.get("fingerprint"):
+                    fps.append(r["fingerprint"])
+    except Exception as e:
+        print("HF পড়া যায়নি:", type(e).__name__)
+    try:
+        directives = human.load()
+    except Exception as e:
+        print("মালিকের নোট পড়া যায়নি:", uploaders.safe(e))
+        directives = {}
+    extra = {"owner_directives": directives,
+             "variety_rule": "Recent videos are listed; this one must differ from them in at least two of: format, "
+                             "mood, narrator, art style, music choice, hook type, pacing.",
+             "recent_videos": fps[-6:]}
+    return {"titles": titles, "report": report, "fingerprints": fps, "directives": directives,
+            "extra": extra, "attempt": 0, "versions": []}
+
+def decide(s):
+    """কী ধরনের ভিডিও বানাব, কোন স্টাইল ও মিউজিক: এজেন্টের নিজের সিদ্ধান্ত"""
+    p = pipe()
+    os.makedirs(p.JOB, exist_ok=True)
+    plan = agent.make_plan(s["titles"], s["report"], s["extra"])
+    plan = design.decide(plan, s["fingerprints"], s["directives"])
+    plan = design.fetch(plan, p.JOB)
+    with open(p.HISTORY, "w", encoding="utf-8") as f:
+        json.dump(p.past_titles() + [plan["title"]], f, ensure_ascii=False)
+    return {"plan": plan, "seed": random.randint(1, 10**6)}
+
+def render(s):
+    p = pipe()
+    for name in ("final.mp4", "voice.mp4"):          # সংশোধিত পরিকল্পনা: শুধু বদলানো দৃশ্য নতুন করে হবে
+        path = os.path.join(p.JOB, name)
+        if os.path.exists(path):
+            os.remove(path)
+    final, _ = p.build({"script": s["plan"], "seed": s["seed"]})
+    keep = os.path.join(p.JOB, f"v{s['attempt']}.mp4")
+    shutil.copy(final, keep)
+    return {"video": keep}
+
+def judge_node(s):
+    p = pipe()
+    plan = s["plan"]
+    context = {"owner": s["directives"], "playbook": knowledge.playbook_for(plan.get("brief") or {}),
+               "recent": s["fingerprints"]}
+    verdict = judge.evaluate(s["video"], plan["title"], context, p.JOB)
+    versions = s.get("versions", []) + [{"attempt": s["attempt"], "video": s["video"], "total": verdict["total"],
+                                         "verdict": verdict, "plan": plan}]
+    ok = [v for v in versions if not v["verdict"]["hard_failures"]] or versions
+    best = max(ok, key=lambda v: v["total"])
+    print(f"বিচার: চেষ্টা {s['attempt']} → {verdict['total']}/100 {verdict['scores']}")
+    return {"verdict": verdict, "versions": versions, "best": best}
+
+def route(s):
+    limit, thr = limits()
+    v = s["verdict"]
+    if v["total"] >= thr and not v["hard_failures"]:
+        return "upload"
+    if s["attempt"] < limit:
+        return "advise"
+    return "upload" if s["best"]["total"] >= thr and not s["best"]["verdict"]["hard_failures"] else "hold"
+
+def advise(s):
+    """পরামর্শ → দরকারি জিনিস আনা (অন্য এজেন্ট) → শুধু ভুল অংশ বদল"""
+    p = pipe()
+    plan, v = s["plan"], s["verdict"]
+    issues = v["issues"]
+    context_extra = dict(s["extra"])
+    for need in v.get("needs", []):
+        try:
+            if need.get("type") == "music":                       # সম্পদ-সংগ্রাহক: নতুন ট্র্যাক
+                plan["music"] = {"choice": "library", "query": need.get("query", "")}
+                plan = design.fetch(plan, p.JOB, avoid=[(x["plan"].get("music") or {}).get("url") for x in s["versions"]])
+            elif need.get("type") == "reference":                 # সম্পদ-সংগ্রাহক: আরও মিলে এমন পাঠ
+                brief = dict(plan.get("brief") or {}, keywords=str(need.get("query", "")).split()[:5])
+                context_extra["extra_reference_lessons"] = knowledge.retrieve(brief, k=3)
+        except Exception as e:
+            print("প্রয়োজনীয় জিনিস আনা যায়নি:", uploaders.safe(e))
+    fixable = [i for i in issues if i.get("stage") not in ("music", "render")]
+    if fixable:
+        keep = {k: plan.get(k) for k in ("look_en", "art_style", "music", "brief")}
+        try:
+            new = agent.revise(plan, [{"scene": i.get("scene"), "problem": i["problem"], "fix": i.get("fix")} for i in fixable])
+            new.update({k: x for k, x in keep.items() if x is not None})
+            plan = new
+        except Exception as e:
+            print("সংশোধন চলেনি:", uploaders.safe(e))
+    elif any(i.get("stage") == "music" for i in issues) and (plan.get("music") or {}).get("choice") != "none":
+        plan["music"] = {"choice": "synth"}                       # মিউজিক নিয়ে অভিযোগ: নরম সিন্থে ফেরা
+    return {"plan": plan, "attempt": s["attempt"] + 1}
+
+def upload(s):
+    p = pipe()
+    best = s["best"]
+    plan, video = best["plan"], best["video"]
+    status_file = os.path.join(p.JOB, "upload_status.json")
+    status = json.load(open(status_file)) if os.path.exists(status_file) else {}
+    def save():
+        with open(status_file, "w") as f:
+            json.dump(status, f)
+    complete, report = uploaders.publish_all(video, plan, status, save)
+    uploaders.notify(f"🎬 {plan['title']}\nনম্বর: {best['total']}/100 (চেষ্টা {best['attempt']})\n\n"
+                     + "\n".join(report + compliance.MANUAL), video)
+    ids = {k[3:]: v for k, v in status.items() if k.startswith("id_") and v}
+    return {"upload": {"complete": complete, "ids": ids}, "outcome": "uploaded" if complete else "partial"}
+
+def post_check(s):
+    checks = compliance.verify(s["upload"]["ids"])
+    problems = [f"{pl}: {x}" for pl, xs in checks.items() for x in xs]
+    if problems:
+        uploaders.notify("⚠️ আপলোডের পর যাচাই:\n" + "\n".join(problems))
+    return {"checks": checks}
+
+def hold(s):
+    best = s["best"]
+    p = pipe()
+    stamp = time.strftime("%Y%m%d_%H%M%S", time.gmtime())
+    if store.enabled():
+        store.save_held(best["video"], stamp, {"title": best["plan"]["title"], "judge": best["verdict"],
+                                               "plan": best["plan"]["scenes"], "attempts": s["attempt"]})
+    uploaders.notify(f"⏸️ আপলোড হয়নি: {best['plan']['title']}\nসেরা নম্বর {best['total']}/100 "
+                     f"(সীমা {limits()[1]:.0f}), {s['attempt']} বার সংশোধনের পরও।\n"
+                     f"পরামর্শ: {best['verdict'].get('advice_bn', '')}\nভিডিওটি HF dataset-এর held/ ফোল্ডারে আছে।",
+                     best["video"])
+    return {"outcome": "held"}
+
+def fingerprint(plan):
+    cams = [sc.get("camera") for sc in plan["scenes"] if sc.get("camera")]
+    return {"title": plan["title"], "format": plan["format"], "mood": plan["mood"], "narrator": plan["narrator"],
+            "art_style": plan.get("art_style"), "music": (plan.get("music") or {}).get("choice"),
+            "content_mode": (plan.get("brief") or {}).get("content_mode"), "topic": (plan.get("brief") or {}).get("topic"),
+            "seconds": (plan.get("brief") or {}).get("target_seconds"),
+            "camera": max(set(cams), key=cams.count) if cams else None}
+
+def remember(s):
+    """ফল সংরক্ষণ: ভিডিও, নম্বর, ছাপ, মিউজিক। পরে আসল ভিউয়ের সাথে নম্বর মিলিয়ে বিচারক শুধরে নেওয়া হয়"""
+    p = pipe()
+    best, outcome = s["best"], s.get("outcome")
+    plan = best["plan"]
+    if outcome in ("uploaded", "partial") and store.enabled():
+        stamp = time.strftime("%Y%m%d_%H%M%S", time.gmtime())
+        music = {k: v for k, v in (plan.get("music") or {}).items() if k != "path"}
+        store.save_video(best["video"], stamp, {
+            "title": plan["title"], "mood": plan["mood"], "format": plan["format"], "lines": plan["lines"],
+            "plan": plan["scenes"], "brief": plan.get("brief"), "experiment": plan.get("experiment", ""),
+            "description": plan.get("description"), "posted_at": stamp, "review": [v["total"] for v in s["versions"]],
+            "judge": {"total": best["total"], "scores": best["verdict"]["scores"], "attempts": s["attempt"]},
+            "fingerprint": fingerprint(plan), "music": music, "checks": s.get("checks"),
+            "ids": s.get("upload", {}).get("ids", {})})
+    shutil.copy(best["video"], os.path.join(p.JOB, "final.mp4"))   # outbox-এ শেষ কপি রেখে job মুছে ফেলা
+    p.finish()
+    return {}
+
+# ---------------- গ্রাফ ----------------
+def build_graph(checkpointer=None):
+    from langgraph.graph import StateGraph, START, END
+    g = StateGraph(S)
+    for name, fn in (("ingest", ingest), ("decide", decide), ("render", render), ("judge", judge_node),
+                     ("advise", advise), ("upload", upload), ("post_check", post_check), ("hold", hold),
+                     ("remember", remember)):
+        g.add_node(name, fn)
+    g.add_edge(START, "ingest")
+    g.add_edge("ingest", "decide")
+    g.add_edge("decide", "render")
+    g.add_edge("render", "judge")
+    g.add_conditional_edges("judge", route, {"upload": "upload", "advise": "advise", "hold": "hold"})
+    g.add_edge("advise", "render")
+    g.add_edge("upload", "post_check")
+    g.add_edge("post_check", "remember")
+    g.add_edge("hold", "remember")
+    g.add_edge("remember", END)
+    return g.compile(checkpointer=checkpointer)
+
+def run_new():
+    """আগের অসমাপ্ত থ্রেড থাকলে সেখান থেকে, নইলে নতুন; একই থ্রেডে ৩ বারের বেশি ঢুকবে না"""
+    from langgraph.checkpoint.sqlite import SqliteSaver
+    info = json.load(open(THREAD)) if os.path.exists(THREAD) else None
+    if info and info.get("tries", 0) >= 3:
+        uploaders.notify("⚠️ একটা কাজ ৩ বার চেষ্টার পরও শেষ হয়নি, বাদ দিলাম")
+        for f in (THREAD, CHECKPOINT):
+            if os.path.exists(f):
+                os.remove(f)
+        shutil.rmtree(pipe().JOB, ignore_errors=True)
+        info = None
+    resume = info is not None
+    info = info or {"id": uuid.uuid4().hex, "tries": 0}
+    info["tries"] += 1
+    with open(THREAD, "w") as f:
+        json.dump(info, f)
+    with SqliteSaver.from_conn_string(CHECKPOINT) as saver:
+        app = build_graph(saver)
+        cfg = {"configurable": {"thread_id": info["id"]}, "recursion_limit": 40}
+        app.invoke(None if resume else {}, cfg)
+    for f in (THREAD, CHECKPOINT):                         # শেষ হলে চেকপয়েন্ট মুছে দেওয়া
+        if os.path.exists(f):
+            os.remove(f)
+
+def run_analyze():
+    for step in (analytics.run, knowledge.run, human.load, compliance.watch_recent):
+        try:
+            step()
+        except Exception as e:
+            uploaders.notify(f"❌ {step.__module__}.{step.__name__} ব্যর্থ: {uploaders.safe(e)}")
+
+def main():
+    from PIL import features
+    if not features.check("raqm"):
+        uploaders.notify("❌ Pillow-এ raqm নেই, বাংলা লেখা ভেঙে যাবে")
+        sys.exit(1)
+    try:
+        if E("MODE") == "analyze":
+            run_analyze()
+        else:
+            run_new()
+    except Exception as e:
+        uploaders.notify(f"❌ গ্রাফ থেমেছে, পরের রানে এখান থেকে শুরু হবে: {uploaders.safe(e)}")
+        sys.exit(1)
+
+if __name__ == "__main__":
+    main()

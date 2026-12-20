@@ -8,4 +8,4 @@ if ! command -v ffmpeg >/dev/null || [ ! -f /usr/share/fonts/truetype/noto/NotoS
 fi
 pip install -q -r requirements.txt
 set -a; . ./.env; set +a
-python3 pipeline.py
+python3 director_graph.py

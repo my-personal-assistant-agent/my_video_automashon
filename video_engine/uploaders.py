@@ -26,8 +26,9 @@ def youtube(path, title, caption, tags):
         part="snippet,status",
         body={"snippet": {"title": title[:100], "description": caption,
                           "tags": tags, "categoryId": "1"},
-              "status": {"privacyStatus": E("YOUTUBE_PRIVACY") or "private",
-                         "selfDeclaredMadeForKids": False}},
+              "status": {"privacyStatus": E("YOUTUBE_PRIVACY") or "public",
+                         "selfDeclaredMadeForKids": False,
+                         "containsSyntheticMedia": True}},   # "altered or synthetic content" টিক
         media_body=MediaFileUpload(path, chunksize=-1, resumable=True))
     res = None
     while res is None:
@@ -58,7 +59,8 @@ def instagram(path, title, caption, tags):
     ig, token = E("IG_USER_ID"), E("FB_PAGE_TOKEN")
     c = check(requests.post(f"{graph()}/{ig}/media", data={
         "media_type": "REELS", "upload_type": "resumable",
-        "caption": f"{title}\n\n{caption}"[:2200], "access_token": token}, timeout=60))
+        "caption": f"{title}\n\n{caption}"[:2200], "is_ai_generated": "true",
+        "access_token": token}, timeout=60))
     rupload(c["uri"], path, token)
     for _ in range(40):
         st = check(requests.get(f"{graph()}/{c['id']}", timeout=30,
@@ -125,7 +127,10 @@ def make_caption(data):
         t = "".join(str(t).replace("#", "").split())
         if t and t not in tags:
             tags.append(t)
-    return f"{data.get('description', '')}\n\n" + " ".join("#" + t for t in tags), tags
+    credit = (data.get("music") or {}).get("credit")
+    extra = f"\n🎵 {credit}" if credit else ""
+    note = "\n\nএই ভিডিওটি AI দিয়ে তৈরি।"   # সব প্ল্যাটফর্মে লিখিত প্রকাশ (API-তে লেবেল না থাকলেও)
+    return f"{data.get('description', '')}{note}{extra}\n\n" + " ".join("#" + t for t in tags), tags
 
 def publish_all(path, data, status, save):
     caption, tags = make_caption(data)
