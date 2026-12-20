@@ -9,13 +9,16 @@ on:
         type: choice
         options: [new, analyze]
         default: new
+permissions:
+  contents: read
+  actions: write
 concurrency:
   group: video-pipeline
   cancel-in-progress: false
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -46,3 +49,8 @@ jobs:
             video_engine/history.json
             video_engine/.tiktok_refresh
           key: state-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: schedule চালু রাখা (পাবলিক রিপোতে ৬০ দিন নিষ্ক্রিয়তায় বন্ধ হয়)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow enable "${{ github.workflow }}" --repo "${{ github.repository }}" || true
