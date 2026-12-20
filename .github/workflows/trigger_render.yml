@@ -31,6 +31,8 @@ jobs:
             video_engine/job
             video_engine/history.json
             video_engine/.tiktok_refresh
+            video_engine/graph_thread.json
+            video_engine/graph_state.sqlite
           key: state-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: state-
       - name: ভিডিও বানানো ও আপলোড
@@ -48,6 +50,8 @@ jobs:
             video_engine/job
             video_engine/history.json
             video_engine/.tiktok_refresh
+            video_engine/graph_thread.json
+            video_engine/graph_state.sqlite
           key: state-${{ github.run_id }}-${{ github.run_attempt }}
       - name: schedule চালু রাখা (পাবলিক রিপোতে ৬০ দিন নিষ্ক্রিয়তায় বন্ধ হয়)
         if: always()
