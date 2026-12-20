@@ -29,3 +29,16 @@
 - `toon_art.py`: আপনার mm.zip-এর প্রসিডিউরাল কাট-আউট ইঞ্জিন (৯:১৬ পোর্ট্রেটে মানিয়ে নেওয়া)। `toon.py`: দৃশ্য রেন্ডার, মুখ কণ্ঠের জোরের সাথে নড়ে, আবেগ অনুযায়ী হাত-পা-ভুরু।
 - এজেন্ট `format: "toon"` বেছে নিলে চরিত্র (২-৩ জন, প্রত্যেকের নিজস্ব কণ্ঠ), সংলাপ, আবেগ, মঞ্চ লেখে। এতে ছবি-মডেল (Cloudflare) লাগে না।
 - পাবলিক রিপো: Settings → Actions → General → "Fork pull request workflows" → "Require approval for all outside collaborators" চালু রাখুন। কোড/ফাইলে কোনো key রাখবেন না; সব Secrets-এ।
+
+# LangGraph পরিচালক (v12)
+`director_graph.py` এখন প্রধান প্রবেশপথ (`run.sh` এটাই চালায়)।
+ধাপ: ingest → decide → render → judge → (≥ PASS_SCORE ⇒ upload) / (কম ⇒ advise → render, সর্বোচ্চ REMAKE_LIMIT বার) / (শেষে ≥ সীমা না হলে hold) → post_check → remember
+- `human.py`: HF `human/notes.md` পড়ে, লিংক দেখে শেখে, `human/agent_reply.md`-এ উত্তর লেখে।
+- `design.py`: আর্ট স্টাইল ও মিউজিক (library / synth / none) এজেন্ট বাছে; Openverse (CC0/PDM) থেকে ট্র্যাক আনে ও Gemini দিয়ে শুনে বাছে। `MUSIC_ALLOW_BY=1` দিলে CC-BY-ও নেয় ও ক্রেডিট ক্যাপশনে বসায়।
+- `judge.py`: নতুন এজেন্ট পুরো ভিডিও (শব্দসহ) দেখে ১০০-তে নম্বর দেয়; যন্ত্রে মাপা শর্ত ভাঙলে ৬০-এর ওপরে উঠে না।
+- `compliance.py`: আপলোডের পর YouTube/Instagram/Facebook যাচাই; বিকেলের রানে গত ৩ দিনের ভিডিও আবার দেখে।
+- AI লেবেল: YouTube `containsSyntheticMedia`, Instagram `is_ai_generated` স্বয়ংক্রিয়; সব ক্যাপশনে লিখিত ঘোষণা; TikTok (ইনবক্স) অ্যাপে হাতে অন করতে হবে।
+- ঐচ্ছিক env: `PASS_SCORE` (ডিফল্ট ৮০), `REMAKE_LIMIT` (ডিফল্ট ৩)।
+
+# LLM গতিসীমা
+সব Gemini কল (পরিকল্পনা, বিচারক, কণ্ঠ, শেখা, মিউজিক শোনা) `providers.gemini_call` দিয়ে যায়: একটা লক, একসাথে একটাই কল, আর যেকোনো ৬১ সেকেন্ডে সর্বোচ্চ `LLM_RPM` (ডিফল্ট ১০, উর্ধ্বসীমা ১১) কল। YouTube ডিফল্ট `public`।
