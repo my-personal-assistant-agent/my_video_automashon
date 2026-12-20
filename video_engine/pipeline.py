@@ -187,30 +187,60 @@ def concat(clips, out, tmp):
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", lst,
                     "-c", "copy", out], check=True)
 
-def add_music(video, mood, out, level=0.14, music_plan=None):
-    """কণ্ঠ চলার সময় মিউজিক নিজে থেকেই নিচু হয়"""
+def bed(src, dur, lufs, out, palindrome=False):
+    """যেকোনো ট্র্যাককে একই জোরে এনে ঠিক ভিডিওর দৈর্ঘ্যের 'বিছানা' বানানো (জোরের ওঠানামা ও ক্লিক ছাড়া)"""
+    if palindrome:      # অ্যাম্বিয়েন্স: সামনে + উল্টো জুড়ে দিলে ঘোরানোর জোড়ায় কোনো ক্লিক হয় না
+        work = out + ".pal.wav"
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", src, "-t", "20", "-filter_complex",
+                        "[0:a]asplit[a][b];[b]areverse[r];[a][r]concat=n=2:v=0:a=1[o]", "-map", "[o]",
+                        "-ar", "44100", "-ac", "2", work], check=True)
+        src = work
+    fade = f"afade=t=in:d=1.5,afade=t=out:st={max(dur - 2.5, 0):.2f}:d=2.5"
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-stream_loop", "-1", "-i", src, "-t", f"{dur:.2f}",
+                    "-af", f"loudnorm=I={lufs}:TP=-3:LRA=7,aresample=48000,{fade}", "-ac", "2", out], check=True)
+    return out
+
+def add_music(video, mood, out, level=0.14, music_plan=None, ambience=None):
+    """কণ্ঠ + (মিউজিক) + (পরিবেশের শব্দ)। মিউজিক কণ্ঠের নিচে ধীরে নামে ও ধীরে ওঠে, তাই ছবি বদলের বিরতিতে হঠাৎ ফুলে ওঠে না"""
     dur = duration(video)
     choice = (music_plan or {}).get("choice", "synth")
     track = (music_plan or {}).get("path")
     if choice == "library" and not (track and os.path.exists(track)):
         print("লাইব্রেরি ট্র্যাক নেই, নিজস্ব মিউজিক ব্যবহার হবে")
         choice = "synth"
-    if choice == "none":          # মিউজিক ছাড়া: শুধু কণ্ঠ, লাউডনেস ঠিক করে
+    amb_path = (ambience or {}).get("path")
+    if not (amb_path and os.path.exists(amb_path)):
+        amb_path = None
+    soft = level < 0.14
+    inputs, parts, labels = ["-i", video], [], ["[v]"]
+    parts.append("[0:a]asplit[v][key]" if choice != "none" else "[0:a]anull[v]")
+    n = 1
+    if choice != "none":
+        if choice == "library":
+            m = bed(track, dur, -27 if soft else -23, out + ".music.wav")
+        else:
+            raw = out + ".synth.wav"
+            auto.make_music(mood, dur, raw, int(dur * 1000))
+            m = bed(raw, dur, -27 if soft else -23, out + ".music.wav")
+        inputs += ["-i", m]
+        parts += [f"[{n}:a]anull[m]", "[m][key]sidechaincompress=threshold=0.03:ratio=3:attack=80:release=1500[d]"]
+        labels.append("[d]")
+        n += 1
+    if amb_path:
+        a = bed(amb_path, dur, -29, out + ".amb.wav", palindrome=True)
+        inputs += ["-i", a]
+        parts.append(f"[{n}:a]anull[amb]")
+        labels.append("[amb]")
+        n += 1
+    if len(labels) == 1:        # শুধু কণ্ঠ
         subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", video, "-af", "loudnorm=I=-14:TP=-1.5",
                         "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
                         "-movflags", "+faststart", out], check=True)
         return
-    if choice == "library":
-        music = track
-    else:
-        music = out + ".wav"
-        auto.make_music(mood, dur, music, int(dur * 1000))
-    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", video, "-stream_loop", "-1", "-i", music, "-filter_complex",
-           f"[0:a]asplit[v][key];[1:a]volume={level},afade=t=in:d=1,afade=t=out:st={max(dur - 2, 0):.2f}:d=2[m];"
-           "[m][key]sidechaincompress=threshold=0.02:ratio=9:attack=5:release=700[d];"
-           "[v][d]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5[a]"]
-    cmd += ["-map", "0:v", "-map", "[a]", "-t", f"{dur:.2f}", "-c:v", "copy", "-c:a", "aac",
-            "-b:a", "192k", "-ar", "48000", "-movflags", "+faststart", out]
+    parts.append(f"{''.join(labels)}amix=inputs={len(labels)}:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5[a]")
+    cmd = ["ffmpeg", "-y", "-loglevel", "error"] + inputs + ["-filter_complex", ";".join(parts),
+           "-map", "0:v", "-map", "[a]", "-t", f"{dur:.2f}", "-c:v", "copy", "-c:a", "aac",
+           "-b:a", "192k", "-ar", "48000", "-movflags", "+faststart", out]
     subprocess.run(cmd, check=True)
 
 JOB = os.path.join(BASE, "job")   # ডিস্কে থাকে, তাই রিস্টার্টের পরও কাজ চালু রাখা যায়
@@ -285,7 +315,7 @@ def build(state):
         voice_mix = os.path.join(JOB, "voice.mp4")
         concat(clips, voice_mix, JOB)
         part = os.path.join(JOB, "final.part.mp4")
-        add_music(voice_mix, plan["mood"], part, 0.10 if plan["music_intensity"] == "soft" else 0.18, plan.get("music"))
+        add_music(voice_mix, plan["mood"], part, 0.10 if plan["music_intensity"] == "soft" else 0.18, plan.get("music"), plan.get("ambience"))
         os.replace(part, final)
     return final, clips
 

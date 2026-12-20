@@ -127,8 +127,8 @@ def make_caption(data):
         t = "".join(str(t).replace("#", "").split())
         if t and t not in tags:
             tags.append(t)
-    credit = (data.get("music") or {}).get("credit")
-    extra = f"\n🎵 {credit}" if credit else ""
+    credits = [c for c in ((data.get("music") or {}).get("credit"), (data.get("ambience") or {}).get("credit")) if c]
+    extra = "".join(f"\n🎵 {c}" for c in credits)
     note = "\n\nএই ভিডিওটি AI দিয়ে তৈরি।"   # সব প্ল্যাটফর্মে লিখিত প্রকাশ (API-তে লেবেল না থাকলেও)
     return f"{data.get('description', '')}{note}{extra}\n\n" + " ".join("#" + t for t in tags), tags
 

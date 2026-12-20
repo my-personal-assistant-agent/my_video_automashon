@@ -18,7 +18,7 @@ def platform_text():
         return DEFAULT_PLATFORM
 
 def proxy(video, out):
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", video, "-vf", "scale=540:960", "-r", "20",
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", video, "-vf", "scale=360:640", "-r", "12",
                     "-c:v", "libx264", "-crf", "30", "-preset", "veryfast", "-c:a", "aac", "-b:a", "64k", out], check=True)
     return out
 
@@ -51,8 +51,93 @@ def hard_checks(video):
         fails.append({"stage": "render", "scene": None, "problem": "ফাইল খুব বড়", "fix": "বিটরেট কমাও"})
     return fails
 
-PROMPT = """You are an independent, strict quality judge who has NOT seen how this video was made. Watch the whole
-video WITH its audio. Score each criterion from 0 up to its maximum. Be harsh and honest: 80 total means ready to
+
+# ---------- প্রমাণ-প্যাক: পুরো ভিডিও না পাঠিয়ে মাপা তথ্য + দৃশ্যভিত্তিক ছবি + শুধু শব্দ ----------
+def scene_times(clips):
+    out, t = [], 0.0
+    for c in clips:
+        d = float(probe(c)["format"]["duration"])
+        out.append((round(t, 2), round(t + d, 2)))
+        t += d
+    return out
+
+def contact_sheets(video, spans, folder, per=6):
+    """প্রতি দৃশ্যের একটা করে ফ্রেম (দৃশ্যের সময় আমাদের জানা, তাই দৃশ্য-শনাক্তকরণ লাগে না) + হুক ফ্রেম, ৬টা করে এক শিটে"""
+    from PIL import Image, ImageDraw
+    marks = [("hook", 0.3)] + [(f"#{i}", a + (b - a) * 0.55) for i, (a, b) in enumerate(spans)]
+    W, H, frames = 270, 480, []
+    for n, (label, t) in enumerate(marks):
+        p = os.path.join(folder, f"jf_{n}.jpg")
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{t:.2f}", "-i", video, "-frames:v", "1",
+                        "-vf", f"scale={W}:{H}", "-q:v", "4", p], check=True)
+        frames.append((label, t, p))
+    sheets = []
+    for s0 in range(0, len(frames), per):
+        sheet = Image.new("RGB", (W * 3, H * 2), (20, 20, 20))
+        d = ImageDraw.Draw(sheet)
+        for k, (label, t, p) in enumerate(frames[s0:s0 + per]):
+            x, y = (k % 3) * W, (k // 3) * H
+            sheet.paste(Image.open(p), (x, y))
+            d.rectangle((x, y, x + 78, y + 16), fill=(0, 0, 0))
+            d.text((x + 3, y + 2), f"{label} {t:.1f}s", fill=(255, 255, 0))
+        out = os.path.join(folder, f"sheet_{s0 // per}.jpg")
+        sheet.save(out, quality=80)
+        sheets.append(out)
+    return sheets
+
+def audio_report(video):
+    """শব্দের মাপা তথ্য: LLM-কে 'শুনে অনুমান' করতে না বলে যা মাপা যায় তা মেপে দেওয়া"""
+    r = subprocess.run(["ffmpeg", "-nostats", "-i", video, "-vn", "-af", "ebur128=peak=true,silencedetect=n=-38dB:d=0.35",
+                        "-f", "null", "-"], capture_output=True, text=True).stderr
+    def last(pat):
+        m = re.findall(pat, r)
+        return float(m[-1]) if m else None
+    starts = [float(x) for x in re.findall(r"silence_start: (-?[\d.]+)", r)]
+    ends = [float(x) for x in re.findall(r"silence_end: (-?[\d.]+)", r)]
+    hf = subprocess.run(["ffmpeg", "-i", video, "-vn", "-af", "highpass=f=4000,volumedetect", "-f", "null", "-"],
+                        capture_output=True, text=True).stderr
+    hf_m = re.search(r"mean_volume: (-?[\d.]+)", hf)
+    return {"integrated_lufs": last(r"\bI:\s+(-?[\d.]+) LUFS"), "loudness_range_lu": last(r"LRA:\s+([\d.]+) LU"),
+            "true_peak_dbfs": last(r"Peak:\s+(-?[\d.]+) dBFS"), "level_above_4khz_db": float(hf_m.group(1)) if hf_m else None,
+            "near_silent_gaps_s": [(round(a, 1), round(b, 1)) for a, b in zip(starts, ends)][:12]}
+
+def audio_part(video, folder):
+    out = os.path.join(folder, "judge_audio.mp3")
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", video, "-vn", "-ac", "1", "-ar", "24000",
+                    "-b:a", "64k", out], check=True)
+    with open(out, "rb") as f:
+        return {"inline_data": {"mime_type": "audio/mpeg", "data": base64.b64encode(f.read()).decode()}}
+
+def heard_text(video, folder):
+    """ঐচ্ছিক: স্থানীয় Whisper (WHISPER_MODEL=small ইত্যাদি) দিয়ে আসলে কী বলা হলো তার লেখা; না থাকলে None"""
+    if not os.environ.get("WHISPER_MODEL"):
+        return None
+    try:
+        from faster_whisper import WhisperModel
+        wav = os.path.join(folder, "judge_audio.wav")
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", video, "-vn", "-ac", "1", "-ar", "16000", wav], check=True)
+        model = WhisperModel(os.environ["WHISPER_MODEL"], device="cpu", compute_type="int8")
+        segs, _ = model.transcribe(wav, language="bn")
+        return [(round(x.start, 1), round(x.end, 1), x.text.strip()) for x in segs]
+    except Exception as e:
+        print("Whisper চলেনি:", type(e).__name__)
+        return None
+
+def evidence(video, context, folder):
+    spans = context.get("spans") or []
+    lines = context.get("lines") or []
+    cams = context.get("cameras") or []
+    parts = []
+    sheets = contact_sheets(video, spans, folder) if spans else []
+    for n, sh in enumerate(sheets):
+        parts += [{"text": f"Contact sheet {n + 1}: frames with their scene label and time."}, providers.image_part(sh)]
+    parts += [{"text": "The complete soundtrack (voice + music + ambience):"}, audio_part(video, folder)]
+    facts = {"scenes": [{"scene": i, "from_s": a, "to_s": b, "spoken_line": lines[i] if i < len(lines) else None,
+                         "camera_move": cams[i] if i < len(cams) else None} for i, (a, b) in enumerate(spans)],
+             "measured_audio": audio_report(video), "speech_recognised_by_asr": heard_text(video, folder)}
+    return parts, facts
+
+PROMPT = """You are an independent, strict quality judge who has NOT seen how this video was made. %(howto)s Score each criterion from 0 up to its maximum. Be harsh and honest: 80 total means ready to
 publish, 90 is outstanding, an average AI short deserves 55-75. Do not round up out of politeness.
 Criteria and maxima: %(rubric)s
 - hook: does the first 2 seconds create a real curiosity gap or surprise.
@@ -61,7 +146,9 @@ Criteria and maxima: %(rubric)s
   new visual every few seconds.
 - voice_emotion: natural Bangla delivery, emotion changes believable, pauses well placed, pronunciation.
 - captions: readable, match the speech, inside safe area, not too long.
-- audio_mix: voice always clear, music (if any) supportive and not repetitive, no harsh cuts; silence is fine if intentional.
+- audio_mix: voice always clear; music/ambience (if any) supportive, never repetitive; no harsh cuts. Listen specifically for
+  tinkling or high-pitched plucks, hiss/noise bursts, or the background volume pumping up in the pauses between lines
+  (usually at picture changes): report those as stage "music" and score audio_mix low. Silence is fine if intentional.
 - distinctiveness: clearly different from the recent videos listed below, not a template repeat.
 - reference_fit: uses what the playbook and owner guidance ask for, without copying any source.
 - platform_fit: meets the platform requirements below.
@@ -70,21 +157,33 @@ Playbook (relevant part): %(playbook)s
 Platform requirements: %(platform)s
 Recent videos of this channel (for distinctiveness): %(recent)s
 Topic of this video: %(topic)s
+%(facts)s
 Return JSON: {scores: {<criterion>: number}, issues: [{stage: one of script|visual|voice|music|caption|render,
-scene: integer or null, problem, fix}], needs: [{type: "music"|"reference", query: short English keywords}],
+scene: integer or null, problem, fix}], needs: [{type: "music"|"ambience"|"reference", query: short English keywords}],
 advice_bn: 2-4 Bangla sentences for the producer, strengths: [..]}. Only real, fixable issues. A scene index is the
 0-based order of spoken lines."""
 
 def evaluate(video, topic, context, folder):
     fails = hard_checks(video)
-    small = proxy(video, os.path.join(folder, "judge_proxy.mp4"))
-    with open(small, "rb") as f:
-        part = {"inline_data": {"mime_type": "video/mp4", "data": base64.b64encode(f.read()).decode()}}
+    if os.environ.get("JUDGE_MODE") == "video":       # পুরো ভিডিও পাঠানোর পুরোনো পথ (ঐচ্ছিক)
+        small = proxy(video, os.path.join(folder, "judge_proxy.mp4"))
+        with open(small, "rb") as f:
+            parts = [{"inline_data": {"mime_type": "video/mp4", "data": base64.b64encode(f.read()).decode()}}]
+        howto, facts = "Watch the whole video WITH its audio.", ""
+    else:
+        parts, ev = evidence(video, context, folder)
+        howto = ("You get: contact sheets (one frame per scene plus the first 0.3 s hook frame), the soundtrack as audio, "
+                 "and measured facts. Judge pictures from the frames (you cannot see motion: use camera_move facts for "
+                 "movement and do not penalise motion you cannot see). Listen to the audio for voice quality, background "
+                 "sounds and mix. Trust the measured numbers over your hearing. If speech_recognised_by_asr is given, "
+                 "compare it with spoken_line and report mispronounced or missing words.")
+        facts = "Measured facts (JSON): " + json.dumps(ev, ensure_ascii=False)[:6000]
     v = providers.gemini_json(PROMPT % {
+        "howto": howto, "facts": facts,
         "rubric": json.dumps(RUBRIC), "owner": json.dumps(context.get("owner", {}), ensure_ascii=False),
         "playbook": json.dumps(context.get("playbook", {}), ensure_ascii=False)[:3500],
         "platform": platform_text(), "recent": json.dumps(context.get("recent", [])[-6:], ensure_ascii=False),
-        "topic": topic}, parts=[part], model=providers.vision_model())
+        "topic": topic}, parts=parts, model=providers.vision_model())
     scores = {}
     for k, mx in RUBRIC.items():       # যোগফল কোডে, মডেলের অঙ্কের ওপর ভরসা নয়
         try:

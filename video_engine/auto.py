@@ -56,9 +56,7 @@ def make_music(mood, seconds, out, seed):
         chord = chords[i % len(chords)]
         for iv in chord:
             add(i * step, root + iv, step + 0.6, 0.10, 1.2, 8)
-        for k in range(density):
-            add(i * step + k * step / density, root + 12 + rng.choice(chord), 1.6, 0.05, 0.03, 0.4)
-    mix = np.convolve(mix, np.ones(10) / 10, mode="same")   # তীক্ষ্ণ উচ্চ স্বর কমানো
+    mix = np.convolve(mix, np.ones(40) / 40, mode="same")   # নরম, গরম সুর: উঁচু স্বর প্রায় কাটা (~১ kHz এর ওপরে ক্ষীণ)
     mix = mix / (np.abs(mix).max() or 1) * 0.6
     with wave.open(out, "wb") as w:
         w.setnchannels(1)

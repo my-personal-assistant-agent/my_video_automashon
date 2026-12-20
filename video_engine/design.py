@@ -20,10 +20,14 @@ DECIDE = """You are the production designer of a Bangla short-video channel. For
 2. music: {choice: "library" (a real royalty-free track), "synth" (our generated soft pad) or "none" (voice only),
    query: 2-4 English keywords for searching instrumental music (only if library), why}.
    Music must never fight the narration. Silence is a valid, strong choice for tense or intimate pieces.
+   Avoid bright, tinkling or high-pitched sounds; the narration is the star.
+3. ambience: a real-world background sound bed that makes the place feel alive (rain on a tin roof, village evening
+   with crickets, morning birds, market crowd far away, river, wind, a quiet room tone). {query: 2-4 English keywords,
+   why} or null if the story is better without. It can be used with music or alone.
 Recent videos (vary at least two dimensions unless there is a reason): %s
 Owner guidance: %s
 Plan summary: %s
-Return JSON {art_style, music, reason}."""
+Return JSON {art_style, music, ambience, reason}."""
 
 def decide(plan, fingerprints, directives):
     summary = {k: plan.get(k) for k in ("title", "format", "mood", "target_seconds", "audience_feeling")}
@@ -35,19 +39,22 @@ def decide(plan, fingerprints, directives):
     plan["art_style"] = style
     plan["look_en"] = STYLES[style] if plan.get("format") != "toon" else None
     plan["music"] = {"choice": choice, "query": str(m.get("query", ""))[:80], "why": str(m.get("why", ""))[:200]}
+    amb = out.get("ambience")
+    plan["ambience"] = {"query": str(amb.get("query", ""))[:80], "why": str(amb.get("why", ""))[:200]} \
+        if isinstance(amb, dict) and amb.get("query") else None
     return plan
 
 # ---------- কপিরাইট-মুক্ত ট্র্যাক ----------
-def _search(query, allow_by):
+def _search(query, allow_by, category="music", min_s=35):
     lic = "cc0,pdm" + (",by" if allow_by else "")
     r = requests.get("https://api.openverse.org/v1/audio/", timeout=30,
-                     params={"q": query, "license": lic, "category": "music", "page_size": 15},
+                     params={"q": query, "license": lic, "category": category, "page_size": 15},
                      headers={"User-Agent": "bangla-shorts-agent/1.0"})
     r.raise_for_status()
     out = []
     for x in r.json().get("results", []):
         dur = (x.get("duration") or 0) / 1000
-        if x.get("url") and dur >= 20 and (x.get("filetype") or "mp3") in ("mp3", "ogg", "wav", "mpeg"):
+        if x.get("url") and dur >= min_s and (x.get("filetype") or "mp3") in ("mp3", "ogg", "wav", "mpeg"):
             out.append(x)
     return out
 
@@ -105,4 +112,43 @@ def fetch(plan, folder, avoid=()):
     except Exception as e:
         print("লাইব্রেরি মিউজিক হয়নি, ফিরে যাচ্ছি:", uploaders.safe(e))
         m.update({"choice": "synth", "path": None, "fallback_reason": uploaders.safe(e)})
+    return plan
+
+def fetch_ambience(plan, folder, avoid=()):
+    """পরিবেশের শব্দ (বৃষ্টি, পাখি, ঝিঁঝি...): কপিরাইট-মুক্ত খুঁজে, শুনে বাছা"""
+    a = plan.get("ambience")
+    if not a or not a.get("query"):
+        plan["ambience"] = None
+        return plan
+    allow_by = os.environ.get("MUSIC_ALLOW_BY") == "1"
+    try:
+        items = [x for x in _search(a["query"], allow_by, "sound_effect", 8) if x["url"] not in avoid][:3]
+        cands = []
+        for n, it in enumerate(items):
+            try:
+                cands.append((it, _download(it, folder, 10 + n)))
+            except Exception as e:
+                print("অ্যাম্বিয়েন্স নামেনি:", type(e).__name__)
+        if not cands:
+            raise RuntimeError("প্রার্থী নেই")
+        parts = []
+        for n, (it, path) in enumerate(cands):
+            parts += [{"text": f"Sound {n}: {it.get('title')}"},
+                      {"inline_data": {"mime_type": "audio/mpeg", "data": base64.b64encode(open(path, "rb").read()).decode()}}]
+        pick = providers.gemini_json(
+            f"Listen to these candidate background sounds for a short story. Wanted: {a['query']}. Choose one that is a "
+            "steady, natural texture; reject any with speech, music, sudden loud events (barks, thunder claps, car horns), "
+            "harsh hiss or clipping. Return JSON {pick: index or -1 if none is good enough, reason}.",
+            parts=parts, model=providers.vision_model())
+        i = pick.get("pick", -1)
+        if not isinstance(i, int) or not 0 <= i < len(cands):
+            raise RuntimeError("মানানসই নয়: " + str(pick.get("reason", ""))[:80])
+        it, path = cands[i]
+        lic = it.get("license", "")
+        a.update({"path": path, "title": it.get("title"), "license": lic, "url": it["url"],
+                  "credit": (f'Ambience: "{it.get("title")}" by {it.get("creator")} ({lic.upper()} '
+                             f'{it.get("license_version", "")}) {it.get("foreign_landing_url", "")}').strip() if lic == "by" else ""})
+    except Exception as e:
+        print("অ্যাম্বিয়েন্স হয়নি, বাদ:", uploaders.safe(e))
+        plan["ambience"] = None
     return plan

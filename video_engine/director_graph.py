@@ -18,7 +18,7 @@ def limits():
 
 class S(TypedDict, total=False):
     titles: list; report: dict; fingerprints: list; directives: dict; extra: dict
-    plan: dict; seed: int; attempt: int; video: str
+    plan: dict; seed: int; attempt: int; video: str; spans: list
     verdict: dict; versions: list; best: dict
     upload: dict; checks: dict; outcome: str
 
@@ -59,6 +59,7 @@ def decide(s):
     plan = agent.make_plan(s["titles"], s["report"], s["extra"])
     plan = design.decide(plan, s["fingerprints"], s["directives"])
     plan = design.fetch(plan, p.JOB)
+    plan = design.fetch_ambience(plan, p.JOB)
     with open(p.HISTORY, "w", encoding="utf-8") as f:
         json.dump(p.past_titles() + [plan["title"]], f, ensure_ascii=False)
     return {"plan": plan, "seed": random.randint(1, 10**6)}
@@ -69,17 +70,28 @@ def render(s):
         path = os.path.join(p.JOB, name)
         if os.path.exists(path):
             os.remove(path)
-    final, _ = p.build({"script": s["plan"], "seed": s["seed"]})
+    final, clips = p.build({"script": s["plan"], "seed": s["seed"]})
     keep = os.path.join(p.JOB, f"v{s['attempt']}.mp4")
     shutil.copy(final, keep)
-    return {"video": keep}
+    return {"video": keep, "spans": judge.scene_times(clips)}
 
 def judge_node(s):
     p = pipe()
     plan = s["plan"]
     context = {"owner": s["directives"], "playbook": knowledge.playbook_for(plan.get("brief") or {}),
-               "recent": s["fingerprints"]}
-    verdict = judge.evaluate(s["video"], plan["title"], context, p.JOB)
+               "recent": s["fingerprints"],
+               "spans": s.get("spans"), "lines": [sc.get("narration_bn") for sc in plan["scenes"]],
+               "cameras": [sc.get("camera") for sc in plan["scenes"]]}
+    verdict = None
+    for wait in (0, 90, 180):          # 503 সাধারণত সাময়িক: অপেক্ষা করে আবার, তবু না হলে থামা (পরের রানে এখান থেকেই চলবে)
+        time.sleep(wait)
+        try:
+            verdict = judge.evaluate(s["video"], plan["title"], context, p.JOB)
+            break
+        except RuntimeError as e:
+            print("বিচারক পাওয়া যায়নি:", uploaders.safe(e))
+    if verdict is None:
+        raise RuntimeError("বিচারক তিনবার ব্যর্থ; রেন্ডার করা ভিডিও সংরক্ষিত, পরের রানে শুধু বিচার থেকে চলবে")
     versions = s.get("versions", []) + [{"attempt": s["attempt"], "video": s["video"], "total": verdict["total"],
                                          "verdict": verdict, "plan": plan}]
     ok = [v for v in versions if not v["verdict"]["hard_failures"]] or versions
@@ -107,6 +119,9 @@ def advise(s):
             if need.get("type") == "music":                       # সম্পদ-সংগ্রাহক: নতুন ট্র্যাক
                 plan["music"] = {"choice": "library", "query": need.get("query", "")}
                 plan = design.fetch(plan, p.JOB, avoid=[(x["plan"].get("music") or {}).get("url") for x in s["versions"]])
+            elif need.get("type") == "ambience":
+                plan["ambience"] = {"query": need.get("query", "")}
+                plan = design.fetch_ambience(plan, p.JOB, avoid=[(x["plan"].get("ambience") or {}).get("url") for x in s["versions"]])
             elif need.get("type") == "reference":                 # সম্পদ-সংগ্রাহক: আরও মিলে এমন পাঠ
                 brief = dict(plan.get("brief") or {}, keywords=str(need.get("query", "")).split()[:5])
                 context_extra["extra_reference_lessons"] = knowledge.retrieve(brief, k=3)
@@ -114,7 +129,7 @@ def advise(s):
             print("প্রয়োজনীয় জিনিস আনা যায়নি:", uploaders.safe(e))
     fixable = [i for i in issues if i.get("stage") not in ("music", "render")]
     if fixable:
-        keep = {k: plan.get(k) for k in ("look_en", "art_style", "music", "brief")}
+        keep = {k: plan.get(k) for k in ("look_en", "art_style", "music", "ambience", "brief")}
         try:
             new = agent.revise(plan, [{"scene": i.get("scene"), "problem": i["problem"], "fix": i.get("fix")} for i in fixable])
             new.update({k: x for k, x in keep.items() if x is not None})
@@ -164,6 +179,7 @@ def fingerprint(plan):
     cams = [sc.get("camera") for sc in plan["scenes"] if sc.get("camera")]
     return {"title": plan["title"], "format": plan["format"], "mood": plan["mood"], "narrator": plan["narrator"],
             "art_style": plan.get("art_style"), "music": (plan.get("music") or {}).get("choice"),
+            "ambience": (plan.get("ambience") or {}).get("query"),
             "content_mode": (plan.get("brief") or {}).get("content_mode"), "topic": (plan.get("brief") or {}).get("topic"),
             "seconds": (plan.get("brief") or {}).get("target_seconds"),
             "camera": max(set(cams), key=cams.count) if cams else None}
@@ -176,12 +192,13 @@ def remember(s):
     if outcome in ("uploaded", "partial") and store.enabled():
         stamp = time.strftime("%Y%m%d_%H%M%S", time.gmtime())
         music = {k: v for k, v in (plan.get("music") or {}).items() if k != "path"}
+        ambience = {k: v for k, v in (plan.get("ambience") or {}).items() if k != "path"}
         store.save_video(best["video"], stamp, {
             "title": plan["title"], "mood": plan["mood"], "format": plan["format"], "lines": plan["lines"],
             "plan": plan["scenes"], "brief": plan.get("brief"), "experiment": plan.get("experiment", ""),
             "description": plan.get("description"), "posted_at": stamp, "review": [v["total"] for v in s["versions"]],
             "judge": {"total": best["total"], "scores": best["verdict"]["scores"], "attempts": s["attempt"]},
-            "fingerprint": fingerprint(plan), "music": music, "checks": s.get("checks"),
+            "fingerprint": fingerprint(plan), "music": music, "ambience": ambience, "checks": s.get("checks"),
             "ids": s.get("upload", {}).get("ids", {})})
     shutil.copy(best["video"], os.path.join(p.JOB, "final.mp4"))   # outbox-এ শেষ কপি রেখে job মুছে ফেলা
     p.finish()
