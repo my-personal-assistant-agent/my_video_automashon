@@ -118,6 +118,20 @@ Return JSON: {topic, angle (what makes it fresh), content_mode: one of %s, forma
 target_seconds (18-45; shorter for jokes and sharp twists, longer for stories that need build-up),
 occasion (string or ""), keywords [up to 5 short words], why_now}"""
 
+def obj_json(prompt, parts=None, model=None, tries=3):
+    """Gemini কখনো {..}-এর বদলে [{..}] ফেরত দেয়; তখন ভেতরের অবজেক্টটা নেওয়া, না মিললে আবার চেষ্টা"""
+    last = None
+    for _ in range(tries):
+        r = providers.gemini_json(prompt, parts=parts, model=model) if (parts or model) else providers.gemini_json(prompt)
+        if isinstance(r, list):
+            ds = [x for x in r if isinstance(x, dict)]
+            r = next((x for x in ds if "scenes" in x), ds[0] if ds else None)
+        if isinstance(r, dict) and r:
+            return r
+        last = r
+        print("Gemini JSON অবজেক্ট নয়, আবার চেষ্টা:", type(last).__name__)
+    raise RuntimeError("Gemini বৈধ JSON অবজেক্ট দেয়নি")
+
 def spec_for(fmt):
     return SPEC_TOON3D if fmt == "toon3d" else SPEC_TOON if fmt == "toon" else SPEC
 
@@ -189,7 +203,7 @@ def make_plan(titles, report, extra=None):
     mode = ("EXPERIMENT DAY: do not just follow the playbook. Deliberately try something new (a different hook "
             "type, structure, emotion arc or angle) that a viewer would still enjoy." if explore else
             "Follow what is proven, but add one fresh twist of your own.")
-    brief = providers.gemini_json(BRIEF % (
+    brief = obj_json(BRIEF % (
         today.isoformat() + " " + today.strftime("%A"),
         json.dumps(calendar_info.upcoming(today), ensure_ascii=False),
         json.dumps(knowledge.trending(), ensure_ascii=False), json.dumps(advice, ensure_ascii=False),
@@ -200,14 +214,14 @@ def make_plan(titles, report, extra=None):
     lessons = knowledge.retrieve(brief)
     context = {"playbook_part": knowledge.playbook_for(brief), "similar_successful_videos_patterns": lessons,
                "owner_directives_and_variety_rules": extra or {}}
-    draft = providers.gemini_json(
+    draft = obj_json(
         "Write the full video plan for this brief, using the knowledge below as inspiration, not as a template. "
         "Hook within the first 2 seconds, say only what is needed, make the middle build, end where the feeling "
         "is strongest, and plan the voice emotion scene by scene. Original only; never copy any script, song or "
         f"poem.\nBrief: {json.dumps(brief, ensure_ascii=False)}\nKnowledge: {json.dumps(context, ensure_ascii=False)}\n"
         + spec)
     try:   # দ্বিতীয় ধাপ: দর্শকের চোখে কঠোর বিচার ও পুনর্লিখন
-        plan = providers.gemini_json(
+        plan = obj_json(
             "Judge this draft as a viewer scrolling Shorts: is the hook strong in 2 seconds, is the length right "
             f"for the target ({brief.get('target_seconds')} s), is there a real twist, any cliche, any caption "
             "over 9 words, does the last line hit, is the emotion arc believable (gradual or sudden on purpose), "
@@ -249,7 +263,7 @@ def review(plan, clips, folder, total_seconds):
         "fix: string}]}. Only list real, fixable problems.", parts=parts, model=providers.vision_model())
 
 def revise(plan, issues, guide=None):
-    new = providers.gemini_json(
+    new = obj_json(
         f"You are the director. The reviewer found these problems:\n{json.dumps(issues, ensure_ascii=False)}\n"
         f"Current plan:\n{json.dumps({k: plan[k] for k in plan if k != 'lines'}, ensure_ascii=False)}\n"
         f"Motion guide for camera/transition choices (pick by the emotion of the line):\n{(guide or '')[:3500]}\n"

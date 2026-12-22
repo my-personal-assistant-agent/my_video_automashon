@@ -76,7 +76,10 @@ def gemini_json(prompt, parts=None, model=None):
     model = model or E("GEMINI_MODEL") or "gemini-3.5-flash-lite"
     data = gemini_call(model, {"contents": [{"parts": (parts or []) + [{"text": prompt}]}],
                                "generationConfig": {"responseMimeType": "application/json"}})
-    return json.loads(data["candidates"][0]["content"]["parts"][0]["text"])
+    out = json.loads(data["candidates"][0]["content"]["parts"][0]["text"])
+    if isinstance(out, list) and len(out) == 1 and isinstance(out[0], dict):   # [{...}] এলে ভেতরের {...} নেওয়া
+        out = out[0]
+    return out
 
 def cloudflare(account, token, text, seed, path):
     r = requests.post(
