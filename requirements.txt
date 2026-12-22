@@ -1,0 +1,12 @@
+requests
+edge-tts>=7
+pillow
+google-api-python-client
+google-auth
+google-auth-oauthlib
+numpy
+huggingface_hub
+hijri-converter
+opencv-python-headless
+langgraph>=0.6
+langgraph-checkpoint-sqlite
