@@ -42,3 +42,16 @@
 
 # LLM গতিসীমা
 সব Gemini কল (পরিকল্পনা, বিচারক, কণ্ঠ, শেখা, মিউজিক শোনা) `providers.gemini_call` দিয়ে যায়: একটা লক, একসাথে একটাই কল, আর যেকোনো ৬১ সেকেন্ডে সর্বোচ্চ `LLM_RPM` (ডিফল্ট ১০, উর্ধ্বসীমা ১১) কল। YouTube ডিফল্ট `public`।
+
+
+# ৩ডি টুন (v13): সব কিছু কোড দিয়ে তৈরি ৩ডি দুনিয়া
+- `video_engine/toon3d.py`: কোনো মডেল/ছবি/ডাউনলোড ছাড়াই (শুধু numpy + opencv) ৩ডি দুনিয়া আর ৩ডি চরিত্র আঁকে। টুডি (`toon.py`)-র মতোই `Studio3D(plan, seed).render(...)`।
+- দুনিয়ার ধরন (`set`): street, market, village, river, room, classroom, park, forest, desert; সময় (`time`): day, dusk, night।
+- জিনিসপত্র কোড থেকে বানানো: দোকান (চা, মুদি, ওষুধ, মিষ্টি, ফল...), বহুতল বাড়ি, কুঁড়েঘর, গাছ, তালগাছ, বাতিস্তম্ভ, রিকশা (চালকসহ), গাড়ি, বাস, নৌকা, মসজিদ, বাজারের ছাউনি, বিছানা, টেবিল, বোর্ড ইত্যাদি। রিকশা, গাড়ি, নৌকা নিজে চলে।
+- এজেন্ট `format: "toon3d"` বেছে নিলে `world` (জায়গা, সময়, বাড়তি জিনিস x/z স্থানাঙ্কসহ) আর দৃশ্যভিত্তিক `set/time/objects/camera` লেখে। ক্যামেরা zoom_in, zoom_out, pan_left, pan_right, tilt_up, tilt_down অনুযায়ী ঘোরে।
+- চরিত্রের হাত-পা-মুখ-ভুরু ২ডি-র মতোই কণ্ঠের জোর ও আবেগ মেনে নড়ে।
+- নতুন জিনিসের ধরন যোগ করতে `toon3d.py`-তে `o_নাম(m, r, o, night)` ফাংশন লিখে `OBJ` তালিকায় নাম দিন।
+- সবসময় ৩ডি চাইলে `.env`-এ `FORCE_FORMAT=toon3d`।
+
+# YouTube টোকেন (৪০৩ insufficient scopes ঠিক করা)
+`get_youtube_token.py` এখন `upload` + `force-ssl` + `yt-analytics.readonly` অনুমতি চায়। নিজের কম্পিউটারে আবার চালিয়ে নতুন `YOUTUBE_REFRESH_TOKEN` নিয়ে `APP_ENV` Secret-এ বদলান।
