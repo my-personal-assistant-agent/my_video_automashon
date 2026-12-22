@@ -18,18 +18,18 @@ SPEC = """Return JSON with this exact shape:
  "mood": one of %s,
  "narrator": "female" or "male",
  "music_intensity": "soft" or "medium" (soft by default; music must never fight the voice),
- "target_seconds": number between 18 and 45,
+ "target_seconds": number between 60 and 90,
  "audience_feeling": the one feeling the viewer should have,
  "share_trigger": why a viewer would share, comment or tag a friend,
  "experiment": empty string, or one sentence naming what is deliberately new in this video,
  "style_bible": English. The recurring character(s) in detail (age, clothes, hair, colours), palette and art style. Prepended to EVERY image prompt,
- "scenes": [6 to 12 objects, each:
+ "scenes": [20 to 32 objects (reuse pictures with image_ref where the place does not change), each:
    {"narration_bn": ONE natural spoken Bangla sentence of 4 to 9 words (shown as caption),
     "speech_bn": same sentence written for a text-to-speech voice: numbers spelled out in words, commas and
       "..." where the speaker should pause, correct spelling, no emoji,
     "emotion": one of %s,
     "intensity": 0.1 to 1.0 (rise gradually across neighbouring scenes for a slow build; jump for a sudden shock),
-    "pause_after": 0 to 1.2 seconds of silence after the line (use longer pauses before a twist),
+    "pause_after": 0 to 0.6 seconds of silence after the line (normally 0.15; 0.6 only before a twist),
     "image_prompt_en": what is visible in this scene only, vertical 9:16, no text in the image,
     "image_prompt_end_en": optional; the same scene after a change (broken -> fixed), shown as a crossfade,
     "image_ref": optional integer; reuse the picture of that earlier scene index,
@@ -45,7 +45,7 @@ and mouth move while they talk; best for skits, jokes, dialogues and relatable s
  "mood": one of %s,
  "narrator": "female" or "male" (voice for narration lines),
  "music_intensity": "soft" or "medium",
- "target_seconds": number between 18 and 45,
+ "target_seconds": number between 60 and 90,
  "audience_feeling": the one feeling the viewer should have,
  "share_trigger": why a viewer would share or tag a friend,
  "experiment": empty string, or one sentence naming what is deliberately new,
@@ -53,13 +53,13 @@ and mouth move while they talk; best for skits, jokes, dialogues and relatable s
  "characters": [2 or 3 objects: {"id": short lowercase ascii id like "ma" or "boy",
     "name": Bangla name, "look": English: age, clothes with colours, hair, glasses or beard if any,
     "voice": "male" | "female" | "child" | "elder"}],
- "scenes": [8 to 14 objects, each one spoken line:
+ "scenes": [20 to 32 objects, each one spoken line:
    {"speaker": a character id or "narrator",
     "narration_bn": ONE natural spoken Bangla sentence of 3 to 9 words (shown as caption),
     "speech_bn": same line written for text-to-speech (numbers spelled out, commas and "..." for pauses),
     "emotion": one of %s,
     "intensity": 0.1 to 1.0 (body language and voice both follow it),
-    "pause_after": 0 to 1.2 seconds,
+    "pause_after": 0 to 0.6 seconds (normally 0.15),
     "shot": [ids of the characters visible in this scene, at most 3],
     "visual": English setting words, e.g. "room", "city street", "river", "forest", "night", "desert" or "day",
     "emphasis": [1-2 exact words copied from narration_bn],
@@ -77,7 +77,7 @@ jokes, dialogues and relatable situations in a place the viewer knows):
  "mood": one of %s,
  "narrator": "female" or "male" (voice for narration lines),
  "music_intensity": "soft" or "medium",
- "target_seconds": number between 18 and 45,
+ "target_seconds": number between 60 and 90,
  "audience_feeling": the one feeling the viewer should have,
  "share_trigger": why a viewer would share or tag a friend,
  "experiment": empty string, or one sentence naming what is deliberately new,
@@ -88,13 +88,13 @@ jokes, dialogues and relatable situations in a place the viewer knows):
  "characters": [2 or 3 objects: {"id": short lowercase ascii id like "ma" or "boy",
      "name": Bangla name, "look": English: age, clothes with colours, hair, glasses or beard if any,
      "voice": "male" | "female" | "child" | "elder"}],
- "scenes": [8 to 14 objects, each one spoken line:
+ "scenes": [20 to 32 objects, each one spoken line:
    {"speaker": a character id or "narrator",
     "narration_bn": ONE natural spoken Bangla sentence of 3 to 9 words (shown as caption),
     "speech_bn": same line written for text-to-speech (numbers spelled out, commas and "..." for pauses),
     "emotion": one of %s,
     "intensity": 0.1 to 1.0 (body language and voice both follow it),
-    "pause_after": 0 to 1.2 seconds,
+    "pause_after": 0 to 0.6 seconds (normally 0.15),
     "shot": [ids of the characters visible in this scene, at most 3],
     "visual": English setting words (e.g. "tea shop on a busy street at night"); the set and time are read from it,
     "set": optional, overrides the place for this scene, "time": optional,
@@ -115,8 +115,22 @@ Think from the VIEWER's side: who scrolls past at night, what do they feel, what
 Use an occasion only if it fits naturally within its window; otherwise pick an evergreen topic.
 %s
 Return JSON: {topic, angle (what makes it fresh), content_mode: one of %s, format: "explainer" (AI illustrations + captions) or "poem" (cinematic mood piece) or "toon" (moving 2D cartoon characters talking; skits, jokes, dialogue) or "toon3d" (moving 3D cartoon characters in a 3D street, shop, village, river, room or park built from code; skits and stories that need a real place and camera movement),
-target_seconds (18-45; shorter for jokes and sharp twists, longer for stories that need build-up),
+target_seconds (60-90; shorter for jokes, longer for stories that need build-up),
 occasion (string or ""), keywords [up to 5 short words], why_now}"""
+
+STORY_RULES = """
+Write a real story in everyday spoken Bangla, never poetic or bookish.
+Required: 2-3 named people, a specific place (shop, field, office), something at stake
+(money in taka, a job, trust), and one visible mistake or insult.
+Beats: (1) hook: a concrete line of dialogue or a loss, within 2 seconds (2) who and where
+(3) the mistake (4) it gets worse (5) reveal (6) exact consequence, with a number (7) one practical lesson.
+Each line must follow from the previous one (because / but / so).
+At least 40 percent of lines are spoken by characters (in the explainer format, quoted by the narrator).
+"""
+
+def writer_model():
+    """গল্প লেখার জন্য আলাদা, শক্তিশালী মডেল"""
+    return os.environ.get("GEMINI_WRITER_MODEL") or providers.vision_model()
 
 def obj_json(prompt, parts=None, model=None, tries=3):
     """Gemini কখনো {..}-এর বদলে [{..}] ফেরত দেয়; তখন ভেতরের অবজেক্টটা নেওয়া, না মিললে আবার চেষ্টা"""
@@ -146,7 +160,7 @@ def validate_toon(plan):
     assert chars, "কোনো চরিত্র নেই"
     plan["characters"] = chars
     ids = [c["id"] for c in chars]
-    scenes = [s for s in plan["scenes"] if s.get("narration_bn")][:14]
+    scenes = [s for s in plan["scenes"] if s.get("narration_bn")][:40]
     assert len(scenes) >= 5, "খুব কম দৃশ্য"
     for s in scenes:
         s["speaker"] = s.get("speaker") if s.get("speaker") in ids else "narrator"
@@ -171,7 +185,7 @@ def validate(plan):
                 s["time"] = s.get("time") if s.get("time") in toon3d.SKY else None
                 s["objects"] = toon3d.validate_world({"objects": s.get("objects")})["objects"][:8]
     else:
-        scenes = [s for s in plan["scenes"] if s.get("narration_bn") and s.get("image_prompt_en")][:12]
+        scenes = [s for s in plan["scenes"] if s.get("narration_bn") and s.get("image_prompt_en")][:40]
         assert len(scenes) >= 4, "খুব কম দৃশ্য"
     for i, s in enumerate(scenes):
         s["camera"] = s.get("camera") if s.get("camera") in CAMERAS else "zoom_in"
@@ -179,9 +193,9 @@ def validate(plan):
         s["emotion"] = s.get("emotion") if s.get("emotion") in EMOTIONS else "neutral"
         try:
             s["intensity"] = min(max(float(s.get("intensity", 0.5)), 0.1), 1.0)
-            s["pause_after"] = min(max(float(s.get("pause_after", 0.35)), 0.0), 1.2)
+            s["pause_after"] = min(max(float(s.get("pause_after", 0.15)), 0.0), 0.6)
         except (TypeError, ValueError):
-            s["intensity"], s["pause_after"] = 0.5, 0.35
+            s["intensity"], s["pause_after"] = 0.5, 0.15
         s["emphasis"] = [w for w in s.get("emphasis", []) if w in s["narration_bn"]][:2]
         if plan["format"] in TOONS:
             s["image_ref"] = None
@@ -211,6 +225,7 @@ def make_plan(titles, report, extra=None):
     if os.environ.get("FORCE_FORMAT") in FORMATS:      # ঐচ্ছিক: সবসময় একই ফরম্যাট (যেমন FORCE_FORMAT=toon3d)
         brief["format"] = os.environ["FORCE_FORMAT"]
     spec = spec_for(brief.get("format"))
+    rules = "" if brief.get("format") == "poem" else STORY_RULES
     lessons = knowledge.retrieve(brief)
     context = {"playbook_part": knowledge.playbook_for(brief), "similar_successful_videos_patterns": lessons,
                "owner_directives_and_variety_rules": extra or {}}
@@ -219,14 +234,15 @@ def make_plan(titles, report, extra=None):
         "Hook within the first 2 seconds, say only what is needed, make the middle build, end where the feeling "
         "is strongest, and plan the voice emotion scene by scene. Original only; never copy any script, song or "
         f"poem.\nBrief: {json.dumps(brief, ensure_ascii=False)}\nKnowledge: {json.dumps(context, ensure_ascii=False)}\n"
-        + spec)
+        + rules + spec, model=writer_model())
     try:   # দ্বিতীয় ধাপ: দর্শকের চোখে কঠোর বিচার ও পুনর্লিখন
         plan = obj_json(
             "Judge this draft as a viewer scrolling Shorts: is the hook strong in 2 seconds, is the length right "
             f"for the target ({brief.get('target_seconds')} s), is there a real twist, any cliche, any caption "
             "over 9 words, does the last line hit, is the emotion arc believable (gradual or sudden on purpose), "
             "do image prompts match the narration and stay consistent? Fix every weakness and return the improved "
-            f"plan.\nDraft: {json.dumps(draft, ensure_ascii=False)}\n" + spec)
+            f"plan. Unless the format is poem, rewrite any draft with no named person, no conflict or no consequence."
+            f"\nDraft: {json.dumps(draft, ensure_ascii=False)}\n" + rules + spec, model=writer_model())
         plan = validate(plan)
     except Exception as e:
         print("সংশোধিত খসড়া চলেনি, প্রথমটা ব্যবহার হবে:", type(e).__name__)
@@ -268,7 +284,7 @@ def revise(plan, issues, guide=None):
         f"Current plan:\n{json.dumps({k: plan[k] for k in plan if k != 'lines'}, ensure_ascii=False)}\n"
         f"Motion guide for camera/transition choices (pick by the emotion of the line):\n{(guide or '')[:3500]}\n"
         "Change ONLY the affected scenes and keep everything else identical so unchanged scenes need no "
-        f"re-rendering.\n{spec_for(plan['format'])}")
+        f"re-rendering.\n{spec_for(plan['format'])}", model=writer_model())
     new = validate(new)
     new["brief"] = plan.get("brief")
     return new

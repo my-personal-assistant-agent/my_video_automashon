@@ -89,6 +89,18 @@ def _edge(scene, plan, path):
 def key(*parts):
     return hashlib.md5("|".join(map(str, parts)).encode()).hexdigest()[:10]
 
+def trim(path):
+    """ক্লিপের বাড়তি নীরবতা ছাঁটা। শব্দের সময় থাকলে (edge) শুধু শেষ ছাঁটা, যাতে ক্যাপশন না সরে"""
+    cut = "silenceremove=start_periods=1:start_threshold=-40dB:start_silence=0.08"
+    with open(path + ".json", encoding="utf-8") as f:
+        timed = bool(json.load(f))
+    chain = f"areverse,{cut},areverse"
+    if not timed:
+        chain = f"{cut},{chain}"
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", path, "-af", chain,
+                    "-ar", "48000", "-b:a", "192k", path + ".t.mp3"], check=True)
+    os.replace(path + ".t.mp3", path)
+
 def synth_all(plan, folder):
     """পুরো ভিডিওর কণ্ঠ একই ইঞ্জিনে; Gemini ব্যর্থ হলে সবগুলো edge-tts-এ"""
     engines = (["gemini"] if providers.numbered("GEMINI_API_KEY") and E("TTS_ENGINE") != "edge" else []) + ["edge"]
@@ -100,7 +112,9 @@ def synth_all(plan, folder):
                 path = os.path.join(folder, f"aud_{key(engine, who(sc, plan), sc.get('speech_bn') or sc['narration_bn'], name, k)}.mp3")
                 if not os.path.exists(path):
                     (_gemini if engine == "gemini" else _edge)(sc, plan, path)
+                    trim(path)
                 paths.append(path)
+            print("কণ্ঠ ইঞ্জিন:", engine)
             return paths, engine
         except Exception as e:
             print(f"কণ্ঠ ({engine}) ব্যর্থ: {type(e).__name__}")
