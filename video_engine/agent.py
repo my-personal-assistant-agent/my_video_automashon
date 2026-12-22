@@ -1,8 +1,9 @@
 """পরিচালক এজেন্ট: বিষয় ঠিক করা, প্রয়োজনীয় শিক্ষা তুলে আনা, পরিকল্পনা, নিজের রেন্ডার যাচাই, সংশোধন"""
 import os, json, random, datetime, subprocess
-import providers, store, knowledge, calendar_info, voice
+import providers, store, knowledge, calendar_info, voice, toon3d
 
-FORMATS = ("explainer", "poem", "toon")
+FORMATS = ("explainer", "poem", "toon", "toon3d")
+TOONS = ("toon", "toon3d")
 MODES = ("jokes_compilation", "explainer", "story", "poem", "skit", "motivation", "info")
 MOODS = ("romantic", "sad", "motivational", "devotional", "story", "thriller", "funny")
 CAMERAS = ("zoom_in", "zoom_out", "pan_left", "pan_right", "tilt_up", "tilt_down", "static")
@@ -66,15 +67,59 @@ and mouth move while they talk; best for skits, jokes, dialogues and relatable s
 Make the dialogue feel human: short reactions, interruptions, a running gag or a misunderstanding, and a
 final line that lands the twist. Characters react physically through emotion and intensity.""" % (MOODS, EMOTIONS, TRANSITIONS)
 
+SPEC_TOON3D = """Return JSON with this exact shape (format "toon3d": 3D cartoon characters walking and talking inside a 3D world that is built
+entirely from code: streets with shops, markets, villages, rivers, rooms, classrooms, parks. Camera moves around them. Best for skits,
+jokes, dialogues and relatable situations in a place the viewer knows):
+{"title": Bangla curiosity-inducing title,
+ "description": 2-3 Bangla sentences ending with a question for comments,
+ "hashtags": [8 words, no #],
+ "format": "toon3d",
+ "mood": one of %s,
+ "narrator": "female" or "male" (voice for narration lines),
+ "music_intensity": "soft" or "medium",
+ "target_seconds": number between 18 and 45,
+ "audience_feeling": the one feeling the viewer should have,
+ "share_trigger": why a viewer would share or tag a friend,
+ "experiment": empty string, or one sentence naming what is deliberately new,
+ "style_bible": English, optional short note about the setting/world,
+ "world": {"set": one of street|market|village|river|room|classroom|park|forest|desert (the default place),
+           "time": "day" | "dusk" | "night",
+           "objects": [0 to 12 extra things placed in the world, each {"t": type, "x": metres, "z": metres, ...params}]},
+ "characters": [2 or 3 objects: {"id": short lowercase ascii id like "ma" or "boy",
+     "name": Bangla name, "look": English: age, clothes with colours, hair, glasses or beard if any,
+     "voice": "male" | "female" | "child" | "elder"}],
+ "scenes": [8 to 14 objects, each one spoken line:
+   {"speaker": a character id or "narrator",
+    "narration_bn": ONE natural spoken Bangla sentence of 3 to 9 words (shown as caption),
+    "speech_bn": same line written for text-to-speech (numbers spelled out, commas and "..." for pauses),
+    "emotion": one of %s,
+    "intensity": 0.1 to 1.0 (body language and voice both follow it),
+    "pause_after": 0 to 1.2 seconds,
+    "shot": [ids of the characters visible in this scene, at most 3],
+    "visual": English setting words (e.g. "tea shop on a busy street at night"); the set and time are read from it,
+    "set": optional, overrides the place for this scene, "time": optional,
+    "objects": optional extra things for this scene only (same format as world.objects),
+    "camera": one of %s (zoom_in builds tension, zoom_out reveals, pan_left/pan_right circle the characters, tilt_up/tilt_down for awe or shame),
+    "emphasis": [1-2 exact words copied from narration_bn],
+    "transition": one of %s}]}
+Object types you can place (the stage centre is x=0, z=0 and the camera looks from z>0 toward negative z; keep x and z between -14 and 14,
+put things behind the characters at z -2 to -8 so they stay visible): %s
+Roads, shops, houses, trees, lamps, rickshaws and cars already exist in the street, market and village sets; add objects only for what the
+story needs (a sign, a bench, a boat, a bed, a stall). Make the dialogue feel human: short reactions, interruptions, a running gag or a
+misunderstanding, and a final line that lands the twist.""" % (MOODS, EMOTIONS, CAMERAS, TRANSITIONS, toon3d.CATALOG)
+
 BRIEF = """You are the director of a Bangla vertical short-video channel. Decide what to make today.
 Today is %s (Bangladesh). Upcoming occasions: %s. Currently trending video titles in Bangladesh: %s.
 Our latest performance advice: %s. Past titles to avoid repeating: %s.
 Think from the VIEWER's side: who scrolls past at night, what do they feel, what would they send to a friend?
 Use an occasion only if it fits naturally within its window; otherwise pick an evergreen topic.
 %s
-Return JSON: {topic, angle (what makes it fresh), content_mode: one of %s, format: "explainer" (AI illustrations + captions) or "poem" (cinematic mood piece) or "toon" (moving 2D cartoon characters talking; skits, jokes, dialogue),
+Return JSON: {topic, angle (what makes it fresh), content_mode: one of %s, format: "explainer" (AI illustrations + captions) or "poem" (cinematic mood piece) or "toon" (moving 2D cartoon characters talking; skits, jokes, dialogue) or "toon3d" (moving 3D cartoon characters in a 3D street, shop, village, river, room or park built from code; skits and stories that need a real place and camera movement),
 target_seconds (18-45; shorter for jokes and sharp twists, longer for stories that need build-up),
 occasion (string or ""), keywords [up to 5 short words], why_now}"""
+
+def spec_for(fmt):
+    return SPEC_TOON3D if fmt == "toon3d" else SPEC_TOON if fmt == "toon" else SPEC
 
 def validate_toon(plan):
     chars, seen = [], set()
@@ -103,8 +148,14 @@ def validate(plan):
     plan["narrator"] = plan.get("narrator") if plan.get("narrator") in ("female", "male") else "female"
     plan["music_intensity"] = plan.get("music_intensity") if plan.get("music_intensity") in ("soft", "medium") else "soft"
     plan["style_bible"] = str(plan.get("style_bible", ""))[:700]
-    if plan["format"] == "toon":
+    if plan["format"] in TOONS:
         scenes = validate_toon(plan)
+        if plan["format"] == "toon3d":
+            plan["world"] = toon3d.validate_world(plan.get("world"))
+            for s in scenes:
+                s["set"] = s.get("set") if s.get("set") in toon3d.GROUND else None
+                s["time"] = s.get("time") if s.get("time") in toon3d.SKY else None
+                s["objects"] = toon3d.validate_world({"objects": s.get("objects")})["objects"][:8]
     else:
         scenes = [s for s in plan["scenes"] if s.get("narration_bn") and s.get("image_prompt_en")][:12]
         assert len(scenes) >= 4, "খুব কম দৃশ্য"
@@ -118,7 +169,7 @@ def validate(plan):
         except (TypeError, ValueError):
             s["intensity"], s["pause_after"] = 0.5, 0.35
         s["emphasis"] = [w for w in s.get("emphasis", []) if w in s["narration_bn"]][:2]
-        if plan["format"] == "toon":
+        if plan["format"] in TOONS:
             s["image_ref"] = None
             continue
         ref = s.get("image_ref")
@@ -143,7 +194,9 @@ def make_plan(titles, report, extra=None):
         json.dumps(calendar_info.upcoming(today), ensure_ascii=False),
         json.dumps(knowledge.trending(), ensure_ascii=False), json.dumps(advice, ensure_ascii=False),
         json.dumps(titles[-40:], ensure_ascii=False), mode, MODES))
-    spec = SPEC_TOON if brief.get("format") == "toon" else SPEC
+    if os.environ.get("FORCE_FORMAT") in FORMATS:      # ঐচ্ছিক: সবসময় একই ফরম্যাট (যেমন FORCE_FORMAT=toon3d)
+        brief["format"] = os.environ["FORCE_FORMAT"]
+    spec = spec_for(brief.get("format"))
     lessons = knowledge.retrieve(brief)
     context = {"playbook_part": knowledge.playbook_for(brief), "similar_successful_videos_patterns": lessons,
                "owner_directives_and_variety_rules": extra or {}}
@@ -201,7 +254,7 @@ def revise(plan, issues, guide=None):
         f"Current plan:\n{json.dumps({k: plan[k] for k in plan if k != 'lines'}, ensure_ascii=False)}\n"
         f"Motion guide for camera/transition choices (pick by the emotion of the line):\n{(guide or '')[:3500]}\n"
         "Change ONLY the affected scenes and keep everything else identical so unchanged scenes need no "
-        f"re-rendering.\n{SPEC_TOON if plan['format'] == 'toon' else SPEC}")
+        f"re-rendering.\n{spec_for(plan['format'])}")
     new = validate(new)
     new["brief"] = plan.get("brief")
     return new

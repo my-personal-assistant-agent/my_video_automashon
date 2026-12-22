@@ -42,12 +42,21 @@ def youtube(vid, wait=True):
     return problems
 
 def instagram(mid, wait=True):
-    r = requests.get(f"{uploaders.graph()}/{mid}", timeout=30, params={
-        "fields": "is_ai_generated,permalink", "access_token": E("FB_PAGE_TOKEN")})
-    if not r.ok:
-        return [f"Instagram মিডিয়া পড়া যায়নি: {uploaders.safe(r.text[:200])}"]
-    j = r.json()
-    return [] if j.get("is_ai_generated") in (True, "true") else ["Instagram-এ AI info লেবেল দেখা যাচ্ছে না"]
+    """AI লেবেল পড়া। নতুন পোস্টে Instagram-এর হিসাব আসতে দেরি হতে পারে, তাই কয়েকবার দেখা; মান কী এল সেটাও বার্তায় রাখা"""
+    j = {}
+    for k in range(4 if wait else 1):
+        r = requests.get(f"{uploaders.graph()}/{mid}", timeout=30, params={
+            "fields": "is_ai_generated,permalink", "access_token": E("FB_PAGE_TOKEN")})
+        if not r.ok:
+            return [f"Instagram মিডিয়া পড়া যায়নি: {uploaders.safe(r.text[:200])}"]
+        j = r.json()
+        if j.get("is_ai_generated") in (True, "true"):
+            return []
+        if k < 3 and wait:
+            time.sleep(20)
+    if "is_ai_generated" not in j:
+        return ["Instagram এই মিডিয়ার জন্য is_ai_generated ফেরত দেয়নি (টোকেন বা অ্যাপে ক্ষেত্রটি পড়ার অনুমতি নেই হতে পারে); অ্যাপে রিলটি খুলে 'AI info' আছে কিনা নিজে দেখুন: " + str(j.get("permalink", ""))]
+    return [f"Instagram বলছে is_ai_generated={j.get('is_ai_generated')}, অর্থাৎ লেবেল বসেনি; অ্যাপে রিলটি খুলে দেখুন: " + str(j.get("permalink", ""))]
 
 def facebook(vid, wait=True):
     r = requests.get(f"{uploaders.graph()}/{vid}", timeout=30, params={
@@ -66,7 +75,11 @@ def verify(ids, wait=True):
             try:
                 out[platform] = CHECK[platform](vid, wait)
             except Exception as e:
-                out[platform] = [f"যাচাই চলেনি: {uploaders.safe(e)}"]
+                msg = uploaders.safe(e)
+                if "insufficient authentication scopes" in msg or "insufficientPermissions" in msg:
+                    out[platform] = ["SCOPE: টোকেনে পড়ার অনুমতি নেই"]
+                else:
+                    out[platform] = [f"যাচাই চলেনি: {msg}"]
     return out
 
 MANUAL = ["TikTok: ইনবক্স-আপলোডে API দিয়ে AI-লেবেল দেওয়া যায় না; অ্যাপে Post চাপার সময় 'AI-generated content' অন করুন"]
@@ -76,11 +89,17 @@ def watch_recent(hours=72):
     if not store.enabled():
         return
     cutoff = (datetime.datetime.utcnow() - datetime.timedelta(hours=hours)).strftime("%Y%m%d")
-    alerts = []
+    alerts, scope_hit = [], set()
     for name, rec in store.records(limit=10):
         if rec.get("posted_at", "")[:8] < cutoff:
             continue
         for platform, probs in verify(rec.get("ids", {}), wait=False).items():
-            alerts += [f"{rec.get('title')} · {platform}: {p}" for p in probs]
+            for p in probs:
+                if p.startswith("SCOPE:"):       # একই কথা প্রতি ভিডিওতে না লিখে একবারই
+                    if platform not in scope_hit:
+                        scope_hit.add(platform)
+                        alerts.append(f"{platform}: টোকেনে অনুমতি (scope) কম। get_youtube_token.py আবার চালিয়ে নতুন YOUTUBE_REFRESH_TOKEN APP_ENV-তে দিন")
+                else:
+                    alerts.append(f"{rec.get('title')} · {platform}: {p}")
     if alerts:
         uploaders.notify("🚨 অ্যাকাউন্ট যাচাইয়ে সমস্যা:\n" + "\n".join(alerts))
