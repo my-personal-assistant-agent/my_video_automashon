@@ -6,7 +6,7 @@
 """
 import os, sys, json, time, uuid, shutil, random
 from typing import TypedDict, Any
-import providers, store, knowledge, uploaders, human, design, judge, compliance, agent, analytics
+import providers, store, knowledge, uploaders, human, design, judge, compliance, agent, analytics, skills, natok
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 THREAD = os.path.join(BASE, "graph_thread.json")
@@ -19,7 +19,7 @@ def limits():
 class S(TypedDict, total=False):
     titles: list; report: dict; fingerprints: list; directives: dict; extra: dict
     plan: dict; seed: int; attempt: int; video: str; spans: list
-    verdict: dict; versions: list; best: dict
+    verdict: dict; versions: list; best: dict; natok: dict
     upload: dict; checks: dict; outcome: str
 
 def pipe():
@@ -46,19 +46,34 @@ def ingest(s):
         print("মালিকের নোট পড়া যায়নি:", uploaders.safe(e))
         directives = {}
     import motion
-    extra = {"owner_directives": directives, "motion_guide": motion.guide(),
+    skill_text = ""
+    try:
+        skill_text = skills.prompt()                       # skill/ ফোল্ডার: আপনার ও এজেন্টের শেখা স্কিল
+    except Exception as e:
+        print("স্কিল পড়া যায়নি:", uploaders.safe(e))
+    nat = None
+    try:
+        nat = natok.take()                                 # natok/ ফোল্ডারে অব্যবহৃত নাটক থাকলে সেটাই হুবহু
+        if nat:
+            print("নাটক পাওয়া গেছে:", nat["name"])
+    except Exception as e:
+        print("natok/ পড়া যায়নি:", uploaders.safe(e))
+    extra = {"owner_directives": directives, "agent_skills": skill_text, "motion_guide": motion.guide(),
              "variety_rule": "Recent videos are listed; this one must differ from them in at least two of: format, "
                              "mood, narrator, art style, music choice, hook type, pacing.",
              "recent_videos": fps[-6:]}
     return {"titles": titles, "report": report, "fingerprints": fps, "directives": directives,
-            "extra": extra, "attempt": 0, "versions": []}
+            "extra": extra, "attempt": 0, "versions": [], "natok": nat or {}}
 
 def decide(s):
     """কী ধরনের ভিডিও বানাব, কোন স্টাইল ও মিউজিক: এজেন্টের নিজের সিদ্ধান্ত"""
     p = pipe()
     os.makedirs(p.JOB, exist_ok=True)
-    plan = agent.make_plan(s["titles"], s["report"], s["extra"])
-    plan = agent.proofread(plan)
+    if s.get("natok"):
+        plan = natok.build_plan(s["natok"])                # সংলাপ অপরিবর্তিত; প্রুফরিড/পুনর্লিখন নেই
+    else:
+        plan = agent.make_plan(s["titles"], s["report"], s["extra"])
+        plan = agent.proofread(plan)
     plan = design.decide(plan, s["fingerprints"], s["directives"])
     plan = design.fetch(plan, p.JOB)
     plan = design.fetch_ambience(plan, p.JOB)
@@ -108,6 +123,8 @@ def route(s):
         return "upload"
     if s["attempt"] < limit:
         return "advise"
+    if s["plan"].get("natok") and not s["best"]["verdict"]["hard_failures"]:
+        return "upload"            # মালিকের নাটক: লেখা বদলানো যায় না, কারিগরি ত্রুটি না থাকলে প্রকাশ হবেই
     return "upload" if s["best"]["total"] >= thr and not s["best"]["verdict"]["hard_failures"] else "hold"
 
 def advise(s):
@@ -203,6 +220,11 @@ def remember(s):
             "judge": {"total": best["total"], "scores": best["verdict"]["scores"], "attempts": s["attempt"]},
             "fingerprint": fingerprint(plan), "music": music, "ambience": ambience, "checks": s.get("checks"),
             "ids": s.get("upload", {}).get("ids", {})})
+    if plan.get("natok") and outcome in ("uploaded", "partial", "held"):
+        try:
+            natok.mark_used(plan["natok"], outcome)             # একটা নাটক একবারই
+        except Exception as e:
+            print("নাটক ব্যবহৃত চিহ্নিত করা যায়নি:", uploaders.safe(e))
     shutil.copy(best["video"], os.path.join(p.JOB, "final.mp4"))   # outbox-এ শেষ কপি রেখে job মুছে ফেলা
     p.finish()
     return {}

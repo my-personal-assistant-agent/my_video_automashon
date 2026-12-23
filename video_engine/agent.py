@@ -99,14 +99,19 @@ jokes, dialogues and relatable situations in a place the viewer knows):
     "visual": English setting words (e.g. "tea shop on a busy street at night"); the set and time are read from it,
     "set": optional, overrides the place for this scene, "time": optional,
     "objects": optional extra things for this scene only (same format as world.objects),
+    "angle": one of %s (shot type: "wide" = establishing, shows the whole place: road, shops, vehicles, people; "medium"; "close";
+              "street" = looks along the street; "high" = from above; "profile" = from the side; "low" = hero angle. The FIRST scene is "wide".
+              Change the angle almost every scene; never use the same angle three scenes in a row),
     "camera": one of %s (zoom_in builds tension, zoom_out reveals, pan_left/pan_right circle the characters, tilt_up/tilt_down for awe or shame),
     "emphasis": [1-2 exact words copied from narration_bn],
     "transition": one of %s}]}
+Places: a story that moves must change "set" (street, market, village, river, room, classroom, park...) and "time" scene by scene; even inside one
+place the camera angle and the spot on the street change, so the video never looks like one backdrop. Describe each scene's place in "visual".
 Object types you can place (the stage centre is x=0, z=0 and the camera looks from z>0 toward negative z; keep x and z between -14 and 14,
 put things behind the characters at z -2 to -8 so they stay visible): %s
 Roads, shops, houses, trees, lamps, rickshaws and cars already exist in the street, market and village sets; add objects only for what the
 story needs (a sign, a bench, a boat, a bed, a stall). Make the dialogue feel human: short reactions, interruptions, a running gag or a
-misunderstanding, and a final line that lands the twist.""" % (MOODS, EMOTIONS, CAMERAS, TRANSITIONS, toon3d.CATALOG)
+misunderstanding, and a final line that lands the twist.""" % (MOODS, EMOTIONS, "|".join(toon3d.ANGLES), CAMERAS, TRANSITIONS, toon3d.CATALOG)
 
 BRIEF = """You are the director of a Bangla vertical short-video channel. Decide what to make today.
 Today is %s (Bangladesh). Upcoming occasions: %s. Currently trending video titles in Bangladesh: %s.
@@ -139,15 +144,16 @@ def validate_toon(plan):
     chars, seen = [], set()
     for c in plan.get("characters", []):
         cid = "".join(ch for ch in str(c.get("id", "")).lower() if ch.isalnum())[:12]
-        if cid and cid not in seen and cid != "narrator" and len(chars) < 3:
+        if cid and cid not in seen and cid != "narrator" and len(chars) < (6 if plan.get("natok") else 3):
             seen.add(cid)
             chars.append({"id": cid, "name": str(c.get("name", cid))[:30], "look": str(c.get("look", ""))[:300],
                           "voice": c.get("voice") if c.get("voice") in ("male", "female", "child", "elder") else "male"})
     assert chars, "কোনো চরিত্র নেই"
     plan["characters"] = chars
     ids = [c["id"] for c in chars]
-    scenes = [s for s in plan["scenes"] if s.get("narration_bn")][:14]
-    assert len(scenes) >= 5, "খুব কম দৃশ্য"
+    nat = bool(plan.get("natok"))                      # নাটক: দৃশ্য ছাঁটা চলবে না, সংখ্যাও ছোট হতে পারে
+    scenes = [s for s in plan["scenes"] if s.get("narration_bn")][:(90 if nat else 14)]
+    assert len(scenes) >= (2 if nat else 5), "খুব কম দৃশ্য"
     for s in scenes:
         s["speaker"] = s.get("speaker") if s.get("speaker") in ids else "narrator"
         shot = [c for c in s.get("shot", []) if c in ids][:3]
@@ -170,6 +176,7 @@ def validate(plan):
                 s["set"] = s.get("set") if s.get("set") in toon3d.GROUND else None
                 s["time"] = s.get("time") if s.get("time") in toon3d.SKY else None
                 s["objects"] = toon3d.validate_world({"objects": s.get("objects")})["objects"][:8]
+                s["angle"] = s.get("angle") if s.get("angle") in toon3d.ANGLES else None
     else:
         scenes = [s for s in plan["scenes"] if s.get("narration_bn") and s.get("image_prompt_en")][:12]
         assert len(scenes) >= 4, "খুব কম দৃশ্য"
@@ -269,8 +276,13 @@ def revise(plan, issues, guide=None):
         f"Motion guide for camera/transition choices (pick by the emotion of the line):\n{(guide or '')[:3500]}\n"
         "Change ONLY the affected scenes and keep everything else identical so unchanged scenes need no "
         f"re-rendering.\n{spec_for(plan['format'])}")
+    if plan.get("natok"):
+        new["natok"] = plan["natok"]
     new = validate(new)
     new["brief"] = plan.get("brief")
+    if plan.get("natok"):
+        import natok
+        new = natok.lock(plan, new)
     return new
 
 

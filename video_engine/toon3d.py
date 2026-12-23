@@ -340,56 +340,65 @@ GROUND = {"street": (150, 150, 150), "market": (160, 150, 135), "village": (110,
           "park": (100, 175, 90), "forest": (60, 130, 80), "desert": (232, 180, 110)}
 
 def build_world(kind, time, seed, extra):
-    r = random.Random(f"{kind}{time}{seed}"); m = Mesh(); night = time == "night"; movers = []
+    r = random.Random(f"{kind}{time}{seed}"); m = Mesh(); night = time == "night"; movers, placed = [], []
+    def put(o, _n=None):
+        place(m, r, o, night); placed.append(o)
     def row(zf, ry, x0, x1, fn):
         x = x0
         while x < x1:
             w = r.uniform(3.8, 6.0); o = dict(t="shop" if fn == "shop" else "building", w=w, x=x + w / 2, z=zf, ry=ry)
-            place(m, r, o, night); x += w + r.uniform(0, .15)
+            put(o, night); x += w + r.uniform(0, .15)
     if kind in ("street", "market"):
         m.rect_ground(-45, -3.2, 45, 1.6, (192, 186, 176), .004, 5); m.rect_ground(-45, 1.6, 45, 1.85, (140, 136, 128), .006, 5)          # ফুটপাথ, কার্ব
         m.rect_ground(-45, 1.85, 45, 8.0, (68, 70, 78), .006, 5); m.rect_ground(-45, 8.0, 45, 9.4, (192, 186, 176), .004, 5)
         for x in np.arange(-44, 44, 2.6): m.decal([(x, .01, 4.85), (x + 1.2, .01, 4.85), (x + 1.2, .01, 4.99), (x, .01, 4.99)], (245, 240, 220))
         if kind == "street":
-            row(-3.2, 0, -40, 40, "shop"); row(9.4 + 6, 180, -40, 40, "building")
-            for x in range(-31, 38, 13): place(m, r, dict(t="lamp", x=x, z=1.2), night)
+            row(-3.2, 0, -40, 40, "shop"); row(10.0, 180, -40, 40, "shop")
+            for x in range(-31, 38, 13): put(dict(t="lamp", x=x, z=1.2), night)
             for x in range(-33, 34, 11):
-                if r.random() < .8 and abs(x) > 9: place(m, r, dict(t="tree", x=x + r.uniform(-1, 1), z=1.1), night)
-            place(m, r, dict(t="mosque", x=-22, z=-12), night)
+                if r.random() < .8 and abs(x) > 9: put(dict(t="tree", x=x + r.uniform(-1, 1), z=1.1), night)
+            put(dict(t="mosque", x=-22, z=-12), night)
         else:
-            for x in np.arange(-34, 36, 4.2): place(m, r, dict(t="stall", x=x + r.uniform(-.2, .2), z=-1.0, ry=0, c=r.choice(PALETTE)), night)
+            for x in np.arange(-34, 36, 4.2): put(dict(t="stall", x=x + r.uniform(-.2, .2), z=-2.3, ry=0, c=r.choice(PALETTE)), night)
             row(-9, 0, -40, 40, "shop")
-            for x in range(-31, 36, 13): place(m, r, dict(t="lamp", x=x, z=1.3), night)
+            for x in range(-31, 36, 13): put(dict(t="lamp", x=x, z=1.3), night)
         movers = [dict(t="rickshaw", z=3.3, speed=1.6, dir=1, ph=r.uniform(0, 80), span=60, ry=0), dict(t="car", z=6.5, speed=3.2, dir=-1, ph=r.uniform(0, 80), span=70, ry=180, c=r.choice(PALETTE)),
-                  dict(t="rickshaw", z=4.1, speed=1.1, dir=-1, ph=r.uniform(0, 80), span=50, ry=180)]
+                  dict(t="rickshaw", z=4.1, speed=1.1, dir=-1, ph=r.uniform(0, 80), span=50, ry=180),
+                  dict(t="bus", z=6.9, speed=2.0, dir=1, ph=r.uniform(0, 80), span=150, ry=0)]
+        for k, (zz, sp) in enumerate(((-2.3, .42), (-2.9, .5), (8.7, .45), (-2.6, .38))):
+            movers.append(dict(t="walker", z=zz, speed=sp, dir=1 if k % 2 == 0 else -1, ph=r.uniform(0, 60), span=60, k=k))
+        for x in (-30, -12, 11, 26):
+            put(dict(t=r.choice(["car", "car", "rickshaw"]), x=x + r.uniform(-2, 2), z=7.3, ry=0 if r.random() < .5 else 180, driver=False), night)
     elif kind == "village":
         m.rect_ground(-45, -.9, 45, 3.6, (176, 140, 96), .006, 5); m.rect_ground(-3, -11, 3, -.9, (176, 140, 96), .006, 4)
         for k, x in enumerate(range(-30, 32, 9)):
-            place(m, r, dict(t="hut", x=x + r.uniform(-2, 2), z=-7 - r.uniform(0, 3), ry=r.uniform(-10, 10)), night)
-            if r.random() < .6: place(m, r, dict(t="hut", x=x + 4 + r.uniform(-1, 1), z=9 + r.uniform(0, 4), ry=180 + r.uniform(-10, 10)), night)
-        for k in range(26): place(m, r, dict(t=r.choice(["palm", "tree", "tree", "bush"]), x=r.uniform(-34, 34), z=r.choice([-1, 1]) * r.uniform(6, 16) - (3 if r.random() < .5 else 0)), night)
+            put(dict(t="hut", x=x + r.uniform(-2, 2), z=-7 - r.uniform(0, 3), ry=r.uniform(-10, 10)), night)
+            if r.random() < .6: put(dict(t="hut", x=x + 4 + r.uniform(-1, 1), z=9 + r.uniform(0, 4), ry=180 + r.uniform(-10, 10)), night)
+        for k in range(30): put(dict(t=r.choice(["palm", "tree", "tree", "bush"]), x=r.uniform(-34, 34), z=(-r.uniform(6, 18)) if r.random() < .8 else r.uniform(13, 19)), night)
         m.rect_ground(9, -9, 17, -3, (80, 160, 220), .02, 4)
-        for k in range(8): place(m, r, dict(t="fence", x=-12 + k * 6, z=-4.5, l=5.5), night)
+        for k in range(8): put(dict(t="fence", x=-12 + k * 6, z=-4.5, l=5.5), night)
+        movers = [dict(t="walker", z=2.9, speed=.4, dir=1, ph=r.uniform(0, 60), span=60, k=0), dict(t="walker", z=-0.4, speed=.35, dir=-1, ph=r.uniform(0, 60), span=60, k=3)]
     elif kind == "river":
         m.rect_ground(-45, -45, 45, -1.5, (70, 150, 215), .015, 6); m.rect_ground(-45, -1.5, 45, 12, (110, 175, 95), .004, 6); m.rect_ground(-45, -1.5, 45, -0.3, (176, 140, 96), .007, 6)
         for k in range(30): x, z = r.uniform(-40, 40), r.uniform(-30, -3); m.decal([(x, .03, z), (x + 1.6, .03, z), (x + 1.6, .03, z + .08), (x, .03, z + .08)], (225, 242, 255))
-        for k in range(16): x = r.uniform(-38, 38); place(m, r, dict(t=r.choice(["palm", "tree"]), x=x if abs(x) > 8 else x + 14, z=r.uniform(.5, 6) if abs(x) > 8 else -r.uniform(30, 34)), night)
-        for k in range(5): place(m, r, dict(t="hut", x=-30 + k * 14, z=-34 + r.uniform(-2, 2), ry=r.uniform(-12, 12), s=1.2), night)
+        for k in range(16): x = r.uniform(-38, 38); put(dict(t=r.choice(["palm", "tree"]), x=x if abs(x) > 8 else x + 14, z=r.uniform(.5, 6) if abs(x) > 8 else -r.uniform(30, 34)), night)
+        for k in range(5): put(dict(t="hut", x=-30 + k * 14, z=-34 + r.uniform(-2, 2), ry=r.uniform(-12, 12), s=1.2), night)
         for x in np.arange(-8, 8, 1.0): m.box(x, .08, -.9, .95, .12, 1.2, (150, 105, 65))
-        movers = [dict(t="boat", z=-6, speed=.35, dir=1, ph=r.uniform(0, 50), span=50, ry=0, c=(150, 90, 50)), dict(t="boat", z=-12, speed=.22, dir=-1, ph=r.uniform(0, 50), span=60, ry=180, c=(100, 120, 170), flag=(250, 190, 30))]
+        movers = [dict(t="walker", z=1.6, speed=.4, dir=1, ph=r.uniform(0, 60), span=60, k=1), dict(t="boat", z=-6, speed=.35, dir=1, ph=r.uniform(0, 50), span=50, ry=0, c=(150, 90, 50)), dict(t="boat", z=-12, speed=.22, dir=-1, ph=r.uniform(0, 50), span=60, ry=180, c=(100, 120, 170), flag=(250, 190, 30))]
     elif kind == "park":
         m.rect_ground(-45, -45, 45, 45, (100, 175, 90), .002, 8); m.rect_ground(-45, .8, 45, 3.4, (205, 190, 150), .006, 5)
-        for k in range(22): place(m, r, dict(t="tree", x=r.uniform(-30, 30), z=-r.uniform(5, 18)), night)
-        for x in (-7, 6): place(m, r, dict(t="bench", x=x, z=-1.2, ry=0), night)
-        for x in (-22, -14, 9, 17, 25): place(m, r, dict(t="lamp", x=x, z=-0.2), night)
-        for k in range(7): place(m, r, dict(t="flower", x=r.uniform(-12, 12), z=r.uniform(-6, -2.5)), night); place(m, r, dict(t="bush", x=r.uniform(-14, 14), z=r.uniform(-10, -5)), night)
+        for k in range(22): put(dict(t="tree", x=r.uniform(-30, 30), z=-r.uniform(5, 18)), night)
+        for x in (-7, 6): put(dict(t="bench", x=x, z=-1.2, ry=0), night)
+        for x in (-22, -14, 9, 17, 25): put(dict(t="lamp", x=x, z=-0.2), night)
+        movers = [dict(t="walker", z=2.1, speed=.4, dir=1, ph=r.uniform(0, 60), span=60, k=2), dict(t="walker", z=2.9, speed=.33, dir=-1, ph=r.uniform(0, 60), span=60, k=4)]
+        for k in range(7): put(dict(t="flower", x=r.uniform(-12, 12), z=r.uniform(-6, -2.5)), night); put(dict(t="bush", x=r.uniform(-14, 14), z=r.uniform(-10, -5)), night)
     elif kind == "forest":
         m.rect_ground(-45, -45, 45, 45, (62, 128, 78), .002, 8); m.rect_ground(-3, -45, 3, 45, (130, 105, 70), .006, 5)
-        for k in range(60): x = r.uniform(-30, 30); x = x if abs(x) > 3 else x + 6; place(m, r, dict(t=r.choice(["tree", "tree", "palm", "bush"]), x=x, z=r.uniform(-30, 14), c=(40, 110, 60)), night)
+        for k in range(60): x = r.uniform(-30, 30); x = x if abs(x) > 3 else x + 6; put(dict(t=r.choice(["tree", "tree", "palm", "bush"]), x=x, z=r.uniform(-30, 14), c=(40, 110, 60)), night)
     elif kind == "desert":
         m.rect_ground(-45, -45, 45, 45, (232, 180, 110), .002, 8)
         for k in range(10): x, z = r.uniform(-30, 30), r.uniform(-28, -6); m.ball((x, 0, z), r.uniform(3, 6), (226, 170, 100), 10, 4, sc=(1.5, .55, 1), v1=.5)
-        for k in range(8): place(m, r, dict(t="cylinder", x=r.uniform(-14, 14), z=-r.uniform(4, 14), r=.22, h=r.uniform(1.2, 2.2), c=(80, 150, 90)), night)
+        for k in range(8): put(dict(t="cylinder", x=r.uniform(-14, 14), z=-r.uniform(4, 14), r=.22, h=r.uniform(1.2, 2.2), c=(80, 150, 90)), night)
     elif kind in ("room", "classroom"):
         fl = (186, 130, 82) if kind == "room" else (200, 175, 130)
         m.rect_ground(-5, -4, 5, 8, fl, .003, 2.5)
@@ -397,16 +406,20 @@ def build_world(kind, time, seed, extra):
         wall = (235, 214, 170) if kind == "room" else (225, 232, 220)
         m.box(0, 1.8, -4.1, 10.4, 3.6, .2, wall); m.box(-5.1, 1.8, 2, .2, 3.6, 12.4, shade(wall, .93)); m.box(5.1, 1.8, 2, .2, 3.6, 12.4, shade(wall, .93)); m.box(0, .08, -3.95, 10, .16, .1, shade(wall, .7), fl=4)
         if kind == "room":
-            place(m, r, dict(t="window", x=-1.8, z=-3.98, y=1.7, w=1.8, h=1.3), night); place(m, r, dict(t="window", x=2.5, z=-3.98, y=1.7, w=1.2, h=1.3), night)
-            place(m, r, dict(t="bed", x=3.4, z=-2.8), night); place(m, r, dict(t="shelf", x=-4.6, z=-1, ry=90), night); place(m, r, dict(t="table", x=-3.2, z=-3.0), night)
-            place(m, r, dict(t="chair", x=-3.2, z=-2.2, ry=180, c=(200, 90, 90)), night); place(m, r, dict(t="tv", x=-0.2, z=-3.7), night); place(m, r, dict(t="door", x=4.98, z=0.5, ry=-90), night)
+            put(dict(t="window", x=-1.8, z=-3.98, y=1.7, w=1.8, h=1.3), night); put(dict(t="window", x=2.5, z=-3.98, y=1.7, w=1.2, h=1.3), night)
+            put(dict(t="bed", x=3.4, z=-2.8), night); put(dict(t="shelf", x=-4.6, z=-1, ry=90), night); put(dict(t="table", x=-3.2, z=-3.0), night)
+            put(dict(t="chair", x=-3.2, z=-2.2, ry=180, c=(200, 90, 90)), night); put(dict(t="tv", x=-0.2, z=-3.7), night); put(dict(t="door", x=4.98, z=0.5, ry=-90), night)
             m.rect_ground(-1.8, -1.5, 1.8, 1.3, (190, 80, 90), .012, 1.5)
         else:
-            place(m, r, dict(t="blackboard", x=0, z=-3.95), night); place(m, r, dict(t="window", x=-4.98, z=1, y=1.8, w=1.5, h=1.2, ry=90), night)
-            for cc in range(3): place(m, r, dict(t="desk", x=-3 + cc * 3, z=-2.5, ry=0), night)
-            place(m, r, dict(t="shelf", x=-4.6, z=0.5, ry=90), night)
-    for o in extra: place(m, r, o, night)
+            put(dict(t="blackboard", x=0, z=-3.95), night); put(dict(t="window", x=-4.98, z=1, y=1.8, w=1.5, h=1.2, ry=90), night)
+            for cc in range(3): put(dict(t="desk", x=-3 + cc * 3, z=-2.5, ry=0), night)
+            put(dict(t="shelf", x=-4.6, z=0.5, ry=90), night)
+    for o in extra: put(o, night)
     W = m.finalize(); W.lamps = m.lamps; W.movers = movers; W.kind, W.time = kind, time
+    block = [o for o in placed if o.get("t") in ("tree", "palm", "lamp", "bench", "bush", "sign", "car", "rickshaw", "fence", "stall") and o.get("z", 0) > -2.6]
+    W.clear_x = [x for x in range(-26, 27, 2) if all(abs(x - o.get("x", 0)) > 3.4 for o in block)] or [0]
+    RAD = {"tree": .9, "palm": .5, "lamp": .3, "bench": 1.0, "bush": .7, "sign": .3, "car": 2.1, "rickshaw": 1.3, "fence": .5, "stall": 1.7, "hut": 2.4, "mosque": 3.5, "shop": 0, "building": 0}
+    W.obs = [(o.get("x", 0), o.get("z", 0), RAD.get(o.get("t"), 0)) for o in placed if RAD.get(o.get("t"), 0) > 0 and o.get("z", 0) > -2.6]
     return W
 
 # ============================ ৩ডি চরিত্র ============================
@@ -628,6 +641,16 @@ def render_frame(st, dyn, cam_pos, target, kind, time, t):
 # ============================ স্টুডিও ============================
 SLOTS3 = {1: [0.0], 2: [-.85, .85], 3: [-1.35, 0.0, 1.35]}
 DIST = {1: 3.4, 2: 4.5, 3: 5.7}
+ANGLES = ("wide", "medium", "close", "street", "high", "profile", "low")
+AUTO = ["wide", "medium", "street", "close", "medium", "high", "profile", "medium", "low", "close", "street", "medium"]
+OPEN = ("street", "market", "village", "river", "park", "forest", "desert")      # যেখানে মঞ্চ সরিয়ে অন্য পরিবেশ দেখানো যায়
+OFFS = [0, 15, -15, 8, -8, 22, -22, 4]
+# (দূরত্ব, ক্যামেরার উচ্চতা, কোণ°, লক্ষ্যের উচ্চতা): n = দৃশ্যে চরিত্র সংখ্যা
+RIGS = {"wide": lambda n: (9.5 + n, 4.0, 24, 1.0), "medium": lambda n: (DIST[n], 1.5, 9, .95), "close": lambda n: (DIST[n] * {1: .66, 2: .82, 3: .92}[n], 1.55, 6, 1.3),
+        "street": lambda n: (7.5 + n * .5, 1.8, 62, 1.1), "high": lambda n: (7.0 + n * .6, 6.0, 16, .9), "profile": lambda n: (5.0 + n * .5, 1.5, 76, 1.1),
+        "low": lambda n: (DIST[n] * {1: .9, 2: .95, 3: 1.0}[n], .55, 11, 1.45)}
+WALK_LOOKS = ["man, grey shirt, blue lungi", "woman, green saree, long hair", "boy, school uniform, bag", "man, white panjabi, cap", "woman, purple kameez, scarf",
+              "old man, white beard, stick", "girl, red dress, ponytail"]
 
 def ease(x): return T2.ease(x)
 
@@ -636,33 +659,72 @@ class Studio3D:
         s.plan, s.seed = plan, seed; s.designs = {c["id"]: T.design_from_look(c.get("look", ""), c.get("voice", "male"), c["id"], seed) for c in plan["characters"]}
         s.home = {c["id"]: k for k, c in enumerate(plan["characters"])}; s.worlds = {}
         w = plan.get("world") or {}; s.base_kind = w.get("set") if w.get("set") in GROUND else "street"; s.base_time = w.get("time") if w.get("time") in SKY else "day"
-        s.base_objs = w.get("objects") or []; s.kinds, s.times = [], []; last, lt = s.base_kind, s.base_time
-        for sc in plan["scenes"]:
-            vis = sc.get("visual", ""); last = sc.get("set") if sc.get("set") in GROUND else (bg3d_kind(vis) or last); lt = sc.get("time") if sc.get("time") in SKY else (time_of(vis) if time_of(vis) != "day" or "day" in vis.lower() else lt)
+        s.base_objs = w.get("objects") or []; s.kinds, s.times, s.angles = [], [], []; last, lt = s.base_kind, s.base_time
+        s.walkers = {k: T.design_from_look(l, "male", f"w{k}", seed + k) for k, l in enumerate(WALK_LOOKS)}
+        for i, sc in enumerate(plan["scenes"]):
+            vis = sc.get("visual", ""); last = sc.get("set") if sc.get("set") in GROUND else (bg3d_kind(vis) or last)
+            lt = sc.get("time") if sc.get("time") in SKY else (time_of(vis) if time_of(vis) != "day" or "day" in vis.lower() else lt)
             s.kinds.append(last); s.times.append(lt)
+            ang = sc.get("angle") if sc.get("angle") in ANGLES else AUTO[i % len(AUTO)]
+            if i == 0 and not sc.get("angle"): ang = "wide"
+            elif not sc.get("angle") and sc.get("emotion") in ("shock", "panic", "fear", "sad", "tender") and ang in ("wide", "high"): ang = "close"
+            if i and ang == s.angles[-1] and not sc.get("angle"): ang = AUTO[(i + 1) % len(AUTO)]
+            s.angles.append(ang)
+        s.stage, g, prev = [], -1, None                       # মঞ্চ কোথায় (রাস্তার কোন অংশ): জায়গা/সময় বদলালে বা নতুন ওয়াইড শটে সরে যায়
+        for i in range(len(plan["scenes"])):
+            key = (s.kinds[i], s.times[i])
+            if key != prev or (i and (s.angles[i] == "wide" or i % 3 == 0)): g += 1
+            prev = key
+            s.stage.append(OFFS[g % len(OFFS)] if s.kinds[i] in OPEN else 0)
 
     def world(s, i):
         sc = s.plan["scenes"][i]; extra = list(s.base_objs) + list(sc.get("objects") or []); key = (s.kinds[i], s.times[i], json.dumps(extra, sort_keys=True, default=str))
         if key not in s.worlds: s.worlds[key] = build_world(s.kinds[i], s.times[i], s.seed, extra)
         return s.worlds[key]
 
+    def stage_x(s, i):
+        d = s.stage[i]
+        if not d: return 0.0
+        cx = getattr(s.world(i), "clear_x", [0]); return float(min(cx, key=lambda x: abs(x - d)))
+
     def camera(s, i, n, e, tl):
-        sc = s.plan["scenes"][i]; mv = sc.get("camera", "zoom_in"); th0 = (8 if i % 2 == 0 else -8); D = DIST[n]; ty = .95; cy = 1.45
-        if s.kinds[i] in ("room", "classroom"): D = min(D, 5.2)
-        th = th0 + 1.5 * math.sin(tl * .9)
-        if mv == "zoom_in": D *= 1.12 - .22 * e
-        elif mv == "zoom_out": D *= .88 + .22 * e
-        elif mv == "pan_left": th = th0 - 14 * e + 4
-        elif mv == "pan_right": th = th0 + 14 * e - 4
-        elif mv == "tilt_up": ty = .6 + .9 * e; cy = 1.2 + .5 * e
-        elif mv == "tilt_down": ty = 1.5 - .9 * e; cy = 1.9 - .5 * e
+        """মঞ্চ-কেন্দ্রিক (০,০,০) ক্যামেরা; ঢালু শট-ধরন + সরানোর ধরন"""
+        sc = s.plan["scenes"][i]; mv = sc.get("camera", "zoom_in"); D, h, th, ty = RIGS[s.angles[i]](n); sign = 1 if i % 2 == 0 else -1; th *= sign
+        room = s.kinds[i] in ("room", "classroom")
+        if room: D, th = min(D, 5.4), max(min(th, 30), -30) if abs(th) > 30 else th; h = min(h, 3.6)
+        th += 1.5 * math.sin(tl * .9)
+        if mv == "zoom_in": D *= 1.1 - .2 * e
+        elif mv == "zoom_out": D *= .9 + .2 * e
+        elif mv == "pan_left": th += -14 * e + 4
+        elif mv == "pan_right": th += 14 * e - 4
+        elif mv == "tilt_up": ty += -.3 + .7 * e; h += -.2 + .3 * e
+        elif mv == "tilt_down": ty += .4 - .7 * e; h += .3 - .4 * e
         else: D *= 1 + .01 * math.sin(tl)
-        pos = np.array([D * math.sin(math.radians(th)), cy, D * math.cos(math.radians(th))]); return pos, np.array([0.0, ty, 0.0])
+        obs = getattr(s.world(i), "obs", []); sx = s.stage_x(i); tgt = np.array([0.0, ty, 0.0])
+        def place_cam(th_, D_):
+            c = math.cos(math.radians(th_))
+            if s.kinds[i] in ("street", "market") and c > .2: D_ = min(D_, 9.0 / c)       # উল্টো পাশের দোকানের ভেতরে ক্যামেরা ঢুকবে না
+            if room and c > .2: D_ = min(D_, 6.2 / c)
+            return np.array([D_ * math.sin(math.radians(th_)), h, D_ * c])
+        def blocked(pos):                      # ক্যামেরার গায়ে বা ক্যামেরা-মঞ্চের মাঝখানে বাতি/গাছ/গাড়ি পড়লে
+            for ox, oz, rad in obs:
+                ox -= sx; dx, dz = pos[0], pos[2]; L2 = dx * dx + dz * dz + 1e-9; t = max(0.0, min(1.0, (ox * dx + oz * dz) / L2))
+                if math.hypot(ox - t * dx, oz - t * dz) < rad + (.5 if 0 < t < 1 else 1.0): return True
+            return False
+        pos = place_cam(th, D)
+        tries = [(th, D, h, ty)] + [(t2 * sign, d2, h2, ty2) for t2, d2, h2, ty2 in [(lambda r: (r[2], r[0], r[1], r[3]))(RIGS[a_](n)) for a_ in ("medium", "street")]]
+        for th0, D0, h0, ty0 in tries:
+            ok = False
+            for sg, k in ((1, 1.0), (-1, 1.0), (1, .8), (-1, .8), (1, .62), (-1, .62), (1, 1.25), (-1, 1.25)):
+                cand = place_cam(th0 * sg, D0 * k)
+                if not blocked(cand): pos, tgt, ok = cand, np.array([0.0, ty0, 0.0]), True; pos[1] = h0; break
+            if ok: break
+        return pos, tgt
 
     def render(s, i, audio, pause, cap_png, out):
         plan, sc = s.plan, s.plan["scenes"][i]; ids, prev = T2.ids_for(plan, i), (T2.ids_for(plan, i - 1) if i else [])
         spk = sc.get("speaker"); emo = T2.EMO.get(sc.get("emotion"), "neutral"); env = T2.envelope(audio); d = len(env) / T.ANIM_FPS; total = d + pause + .2
-        N = max(int(total * RFPS), 1); xs = SLOTS3[len(ids)]; world = s.world(i); rng = np.random.default_rng(s.seed + i)
+        N = max(int(total * RFPS), 1); xs = SLOTS3[len(ids)]; world = s.world(i); rng = np.random.default_rng(s.seed + i); sx = s.stage_x(i)
         shake = .02 if sc.get("emotion") in ("shock", "panic") else 0.0
         cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{CW}x{CH}", "-r", str(RFPS), "-i", "-", "-i", audio,
                "-framerate", str(FPS), "-loop", "1", "-i", cap_png, "-filter_complex",
@@ -672,19 +734,29 @@ class Studio3D:
         pr = subprocess.Popen(cmd, stdin=subprocess.PIPE); T0 = i * 7.3
         for k in range(N):
             tl = k / RFPS; tq = math.floor(tl * T.ANIM_FPS) / T.ANIM_FPS; e = ease(tl / max(total, 1e-6)); dyn = Mesh(); tt = T0 + tl
-            for mv in world.movers:      # চলন্ত রিকশা/গাড়ি/নৌকা
+            cam_l, tgt_l = s.camera(i, len(ids), e, tl); off = np.array([sx, 0.0, 0.0])
+            for mv in world.movers:      # চলন্ত রিকশা/গাড়ি/বাস/নৌকা/পথচারী
                 x = ((mv["ph"] + mv["speed"] * tt * mv["dir"] * 3) % mv["span"]) - mv["span"] / 2
-                dyn.push(x, 0.0 + (.04 * math.sin(tt * 2) if mv["t"] == "boat" else 0), mv["z"], 0 if mv["dir"] > 0 else 180); dyn.shadow(0, 0, 1.2); OBJ[mv["t"]](dyn, random.Random(7), mv, s.times[i] == "night"); dyn.pop()
+                if mv["t"] != "walker" and 1.0 < mv["z"] < cam_l[2] - .5 and abs(x - (cam_l[0] + sx)) < 8: continue      # ক্যামেরার সামনে দিয়ে বড় গাড়ি গেলে দৃশ্য ঢেকে যায়, তাই বাদ
+                if mv["t"] == "walker":
+                    sw = math.sin(tt * 6.0 + mv["k"]) * 26; a = dict(id="w", emotion="neutral", speaking=False, amp=0.0, ph=mv["k"], look=0, local_t=tt, walk=1.0)
+                    pose = dict(bob=abs(math.sin(tt * 6.0 + mv["k"])) * 2, tilt=0, head=0, hop=0, legL=sw, legR=-sw, armL=5 + sw * .12, foreL=-6, armR=5 - sw * .12, foreR=-6,
+                                eyes="open", brow="flat", mouth="flat", look=0)
+                    dyn.shadow(x, mv["z"], .4); dyn.push(x, 0, mv["z"], 90 if mv["dir"] > 0 else -90); build_character(dyn, s.walkers[mv["k"] % len(s.walkers)], a, pose, tt); dyn.pop(); continue
+                dyn.push(x, 0.0 + (.04 * math.sin(tt * 2) if mv["t"] == "boat" else 0), mv["z"], 0 if mv["dir"] > 0 else 180); dyn.shadow(0, 0, 1.2)
+                OBJ[mv["t"]](dyn, random.Random(7), mv, s.times[i] == "night"); dyn.pop()
+            cam_pos = cam_l + off
             for j, cid in enumerate(ids):
-                x = xs[j]; entering = cid not in prev and tq < .5; walk = 0.0; yaw = -math.copysign(16, x) if x else 0.0
+                x = xs[j]; entering = cid not in prev and tq < .5; walk = 0.0
+                face = math.degrees(math.atan2(cam_l[0] - x, cam_l[2])); yaw = .85 * face + (-math.copysign(8, x) if x else 0.0)     # সবসময় ক্যামেরার দিকে মুখ
                 if entering:
                     f = ease(tq / .5); side = -1 if xs[j] < 0 else 1; x = xs[j] + (1 - f) * side * 4.0; walk = 1.0 - f * .2; yaw = (1 - f) * (-side * 90) + f * yaw
                 talking = cid == spk and tq < d - .25; amp = float(env[min(int(tq * T.ANIM_FPS), len(env) - 1)]) if talking else 0.0
                 a = dict(id=cid, emotion=emo if (cid == spk or len(ids) == 1) else ("neutral" if emo in ("angry", "surprised") else emo), speaking=talking, amp=amp, ph=(s.home[cid] * 1.7) % 6.28,
                          look=(1 if xs[j] < xs[ids.index(spk)] else -1) if (spk in ids and cid != spk) else 0, local_t=tq, hop_on_start=(emo in ("surprised", "excited", "scared") and cid == spk), walk=walk)
                 pose = T.pose_for(a, T0 + tq); dd = s.designs[cid]
-                dyn.shadow(x, 0, .5 * {"child": .62, "elder": .95, "adult": 1.0}[dd["age"]] + .15); dyn.push(x, 0, 0, yaw); build_character(dyn, dd, a, pose, tq); dyn.pop()
-            cam_pos, tgt = s.camera(i, len(ids), e, tl)
+                dyn.shadow(sx + x, 0, .5 * {"child": .62, "elder": .95, "adult": 1.0}[dd["age"]] + .15); dyn.push(sx + x, 0, 0, yaw); build_character(dyn, dd, a, pose, tq); dyn.pop()
+            tgt = tgt_l + off
             if shake and tl < .6: cam_pos = cam_pos + rng.uniform(-1, 1, 3) * shake * math.exp(-tl * 7)
             pr.stdin.write(render_frame(world, dyn.finalize(), cam_pos, tgt, world.kind, world.time, tt).tobytes())
         pr.stdin.close()

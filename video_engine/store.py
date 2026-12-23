@@ -60,3 +60,18 @@ def safe_get(name, default):
         return get(name)
     except Exception:
         return default
+
+def list_dir(prefix):
+    """ফোল্ডারের ফাইল: [(পথ, তারিখ)], নতুন আগে। তারিখ না পেলে নামের উল্টো ক্রমে। ফোল্ডার না থাকলে খালি"""
+    from huggingface_hub.hf_api import RepoFile
+    prefix = prefix.rstrip("/") + "/"
+    try:
+        rows = []
+        for f in api().list_repo_tree(E("HF_REPO"), path_in_repo=prefix.rstrip("/"), repo_type="dataset", expand=True):
+            if isinstance(f, RepoFile):
+                lc = getattr(f, "last_commit", None)
+                rows.append((f.path, str(getattr(lc, "date", "") or "")))
+        return sorted(rows, key=lambda r: (r[1], r[0]), reverse=True)
+    except Exception:
+        names = sorted((n for n in files() if n.startswith(prefix)), reverse=True)
+        return [(n, "") for n in names]

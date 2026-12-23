@@ -269,13 +269,14 @@ def run():
         ids += re.findall(r"(?:v=|shorts/|youtu\.be/)([\w-]{11})", open(path, encoding="utf-8").read())
     ids = [i for i in dict.fromkeys(ids) if i not in known]
     items = sorted(meta(api, ids[:40]) if ids else [], key=lambda m: -m["views_per_day"])[:4]
-    added, journal, log = 0, [], store.safe_get("knowledge/study_log.json", [])
+    added, journal, log, fresh = 0, [], store.safe_get("knowledge/study_log.json", []), []
     for m in items:
         try:
             lesson, line = study_any(api, m)
             store.put(f"knowledge/lessons/{m['video_id']}.json", lesson)
             index.append(index_row(lesson))
             added += 1
+            fresh.append(compact(lesson))
             journal.append(line)
             log.append({"id": m["video_id"], "depth": lesson["depth"], "date": datetime.date.today().isoformat()})
         except Exception as e:
@@ -286,5 +287,10 @@ def run():
     if added:
         store.put("knowledge/index.json", index)
         synthesize(index)
+        try:      # দেখা ভিডিও থেকে এজেন্টের স্কিল হালনাগাদ (skill/skill.json, skill/skill.md)
+            import skills
+            skills.learn(fresh, "ভিডিও দেখে")
+        except Exception as e:
+            print("স্কিল শেখা ব্যর্থ:", uploaders.safe(e))
     if journal:      # মালিক যাতে দেখতে পারেন এজেন্ট কী বুঝেছে
         uploaders.notify(f"🧠 শেখার জার্নাল (মোট পাঠ {len(index)}টা):\n" + "\n".join(journal))

@@ -292,7 +292,7 @@ def build_toon(state, plan, auds):
         prev = toon.ids_for(plan, i - 1) if i else []
         world = (scene_studio.kinds[i], scene_studio.times[i], plan.get("world")) if is3d else ""
         sig = key(plan["format"], i, json.dumps(sc, ensure_ascii=False), json.dumps(plan["characters"], ensure_ascii=False),
-                  ids, prev, auds[i], mood, state["seed"], json.dumps(world, ensure_ascii=False, default=str), "v3d1" if is3d else "")
+                  ids, prev, auds[i], mood, state["seed"], json.dumps(world, ensure_ascii=False, default=str), "v3d2" if is3d else "")
         clip = os.path.join(JOB, f"clip_{sig}.mp4")
         if not os.path.exists(clip):
             studio = studio or (scene_studio if is3d else toon.Studio(plan, state["seed"]))

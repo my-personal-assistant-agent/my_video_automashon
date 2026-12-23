@@ -1,4 +1,4 @@
-"""মালিকের নোট: HF Dataset-এর human/notes.md পড়ে নির্দেশনায় রূপ দেয় এবং উত্তর লিখে রাখে"""
+"""মালিকের নোট: HF Dataset-এর human/ ফোল্ডারের সব .md/.txt ফাইল (নতুনগুলো সবসময় আগে) পড়ে নির্দেশনায় রূপ দেয় এবং human/agent_reply.md-এ উত্তর লেখে"""
 import re, json, hashlib, datetime
 import providers, store, knowledge, uploaders
 
@@ -25,21 +25,18 @@ def _read(name, default):
     except Exception:
         return default
 
-def load():
-    """নোট বদলালে নতুন করে বিশ্লেষণ; না বদলালে আগের নির্দেশনা"""
-    if not store.enabled():
-        return {}
-    try:
-        text = store.get_text(NOTES)
-    except Exception:
-        return {}                    # ফাইল এখনো নেই
-    if not text.strip():
-        return {}
-    sha = hashlib.md5(text.encode()).hexdigest()
-    state = _read(STATE, {})
-    if state.get("sha") == sha and state.get("directives"):
-        return state["directives"]
-    seen = set(state.get("studied", []))
+KEYS = ("must_do", "avoid", "preferences", "topic_ideas", "learned_from_links")
+SKIP = {"human/processed.json", "human/agent_reply.md"}
+MAX_FILES, PER_KEY = 30, 14
+
+def note_files():
+    """human/ ফোল্ডারের সব .md/.txt নোট, নতুন আগে (notes.md একটাই হতে হবে না)"""
+    rows = [(p, d) for p, d in store.list_dir("human") if p.endswith((".md", ".txt")) and p not in SKIP]
+    return rows[:MAX_FILES]
+
+def _analyze(text, previous):
+    """একটা নোট-ফাইল: লিংক পড়া + নির্দেশনা বানানো"""
+    seen = set(previous["studied"])
     studied = []
     new_ids = [i for i in _ids(text) if i not in seen]
     if new_ids:
@@ -59,19 +56,85 @@ def load():
                     print("লিংক বিশ্লেষণ ব্যর্থ", m["video_id"], uploaders.safe(e))
         except Exception as e:
             print("লিংক দেখা যায়নি:", uploaders.safe(e))
-    previous = state.get("lessons", [])
-    directives = providers.gemini_json(PROMPT % (text[:6000], json.dumps(studied + previous[-4:], ensure_ascii=False)))
-    store.put(STATE, {"sha": sha, "studied": sorted(seen), "directives": directives,
-                      "lessons": (previous + studied)[-8:]})
-    today = datetime.date.today().isoformat()
-    lines = [f"# এজেন্টের উত্তর ({today})", ""]
-    for key, title in (("must_do", "যা করব"), ("avoid", "যা এড়াব"), ("preferences", "পছন্দ"),
-                       ("topic_ideas", "বিষয়ের ধারণা"), ("learned_from_links", "লিংক থেকে শেখা")):
-        if directives.get(key):
-            lines += [f"## {title}"] + [f"- {x}" for x in directives[key]] + [""]
-    if directives.get("declined"):
-        lines += ["## যা করব না (কারণসহ)"] + [f"- {d.get('note')}: {d.get('reason')}" for d in directives["declined"]] + [""]
-    if directives.get("questions_for_owner"):
-        lines += ["## আপনার কাছে প্রশ্ন"] + [f"- {q}" for q in directives["questions_for_owner"]]
-    store.put_text(REPLY, "\n".join(lines))
-    return directives
+    if studied:      # মালিকের দেওয়া রেফারেন্স ভিডিও থেকেও স্কিল শেখা
+        try:
+            import skills
+            skills.learn(studied, "মালিকের লিংক")
+        except Exception as e:
+            print("স্কিল শেখা ব্যর্থ:", uploaders.safe(e))
+    previous["studied"] = sorted(seen)
+    previous["lessons"] = (previous["lessons"] + studied)[-8:]
+    d = providers.gemini_json(PROMPT % (text[:6000], json.dumps(studied + previous["lessons"][-4:], ensure_ascii=False)))
+    return d if isinstance(d, dict) else {}, studied
+
+def _merge(per_file):
+    """নতুন ফাইলের নির্দেশনা আগে; একই কথা বাদ; প্রতি তালিকায় সর্বোচ্চ PER_KEY"""
+    out = {k: [] for k in KEYS}
+    out["declined"], out["questions_for_owner"] = [], []
+    for _name, d in per_file:                       # per_file আগে থেকেই নতুন-আগে সাজানো
+        for k in KEYS:
+            for x in d.get(k) or []:
+                if x not in out[k]:
+                    out[k].append(x)
+        out["declined"] += [x for x in d.get("declined") or [] if x not in out["declined"]]
+        out["questions_for_owner"] += [x for x in d.get("questions_for_owner") or [] if x not in out["questions_for_owner"]]
+    for k in KEYS:
+        out[k] = out[k][:PER_KEY]
+    return out
+
+def load():
+    """human/ এর সব নোট পড়া। নতুন বা বদলানো ফাইল সঙ্গে সঙ্গে বিশ্লেষণ হয়ে সবার আগে বসে; পুরোনো ফাইলের নির্দেশনাও (ফাইল থাকলে) বহাল থাকে"""
+    if not store.enabled():
+        return {}
+    try:
+        names = note_files()
+    except Exception:
+        return {}
+    if not names:
+        return {}
+    state = _read(STATE, {})
+    files = state.get("files", {}) if isinstance(state.get("files"), dict) else {}
+    work = {"studied": list(state.get("studied", [])), "lessons": list(state.get("lessons", []))}
+    out, changed = {}, []
+    for name, date in names:
+        try:
+            text = store.get_text(name)
+        except Exception:
+            continue
+        if not text.strip():
+            continue
+        sha = hashlib.md5(text.encode()).hexdigest()
+        old = files.get(name) or {}
+        if old.get("sha") == sha and old.get("directives"):
+            out[name] = {"sha": sha, "date": date, "directives": old["directives"]}
+            continue
+        try:
+            directives, _ = _analyze(text, work)
+        except Exception as e:
+            print("নোট বিশ্লেষণ ব্যর্থ", name, uploaders.safe(e))
+            if old.get("directives"):
+                out[name] = old
+            continue
+        out[name] = {"sha": sha, "date": date, "directives": directives}
+        changed.append(name)
+    if not out:
+        return {}
+    ordered = sorted(out.items(), key=lambda kv: (kv[0] in changed, kv[1].get("date", ""), kv[0]), reverse=True)   # নতুন/বদলানো সবার আগে
+    merged = _merge([(n, v["directives"]) for n, v in ordered])
+    if changed or set(files) != set(out):
+        store.put(STATE, {"files": out, "studied": work["studied"], "lessons": work["lessons"], "merged": merged})
+        today = datetime.date.today().isoformat()
+        lines = [f"# এজেন্টের উত্তর ({today})", f"পড়া ফাইল: {', '.join(n.split('/')[-1] for n, _ in ordered)}", ""]
+        for n, v in ordered:
+            d = v["directives"]
+            lines += [f"# {n.split('/')[-1]}" + (" (নতুন)" if n in changed else ""), ""]
+            for key, title in (("must_do", "যা করব"), ("avoid", "যা এড়াব"), ("preferences", "পছন্দ"),
+                               ("topic_ideas", "বিষয়ের ধারণা"), ("learned_from_links", "লিংক থেকে শেখা")):
+                if d.get(key):
+                    lines += [f"## {title}"] + [f"- {x}" for x in d[key]] + [""]
+            if d.get("declined"):
+                lines += ["## যা করব না (কারণসহ)"] + [f"- {x.get('note')}: {x.get('reason')}" for x in d["declined"]] + [""]
+            if d.get("questions_for_owner"):
+                lines += ["## আপনার কাছে প্রশ্ন"] + [f"- {q}" for q in d["questions_for_owner"]] + [""]
+        store.put_text(REPLY, "\n".join(lines))
+    return merged
