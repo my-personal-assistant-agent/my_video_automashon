@@ -1,0 +1,24 @@
+name: Find Messenger PSID
+# আগে ফেসবুকে নিজের Page-কে যেকোনো একটা মেসেজ দিন (যেমন "hi"), তারপর এটা চালান।
+# ফল Telegram-এ যাবে (পাবলিক রিপোর হলে লগে আইডি ছাপা হয় না)।
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  psid:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install requests
+      - name: PSID খোঁজা
+        env:
+          APP_ENV: ${{ secrets.APP_ENV }}
+        run: |
+          printf '%s\n' "$APP_ENV" | tr -d '\r' > video_engine/.env
+          set -a; . video_engine/.env; set +a
+          python video_engine/get_psid.py
