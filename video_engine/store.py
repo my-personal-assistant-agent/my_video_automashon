@@ -54,3 +54,9 @@ def save_held(video, stamp, record):
     api().upload_file(path_or_fileobj=video, path_in_repo=f"held/{stamp}.mp4",
                       repo_id=E("HF_REPO"), repo_type="dataset")
     put(f"held/{stamp}.json", record)
+
+def safe_get(name, default):
+    try:
+        return get(name)
+    except Exception:
+        return default

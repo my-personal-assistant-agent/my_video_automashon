@@ -58,6 +58,7 @@ def decide(s):
     p = pipe()
     os.makedirs(p.JOB, exist_ok=True)
     plan = agent.make_plan(s["titles"], s["report"], s["extra"])
+    plan = agent.proofread(plan)
     plan = design.decide(plan, s["fingerprints"], s["directives"])
     plan = design.fetch(plan, p.JOB)
     plan = design.fetch_ambience(plan, p.JOB)
@@ -245,7 +246,7 @@ def run_new():
     with SqliteSaver.from_conn_string(CHECKPOINT) as saver:
         app = build_graph(saver)
         cfg = {"configurable": {"thread_id": info["id"]}, "recursion_limit": 40}
-        app.invoke(None if resume else {}, cfg)
+        app.invoke(None if resume else {"attempt": 0}, cfg)
     for f in (THREAD, CHECKPOINT):                         # শেষ হলে চেকপয়েন্ট মুছে দেওয়া
         if os.path.exists(f):
             os.remove(f)

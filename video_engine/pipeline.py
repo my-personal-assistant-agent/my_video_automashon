@@ -138,7 +138,7 @@ def render_explainer(scene, img, img_end, audio, out):
               f"[{last}][c]overlay=eof_action=repeat,format=yuv420p{tr}[v]"]
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *inputs, "-filter_complex", ";".join(graph),
                     "-map", "[v]", "-map", "1:a", "-af", "apad", "-t", f"{dur:.2f}", "-r", str(FPS),
-                    "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
+                    "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-maxrate", "8M", "-bufsize", "16M", "-pix_fmt", "yuv420p",
                     "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", out], check=True)
 
 def render_line(img, audio, text, mood, out, idx, start):
@@ -178,7 +178,7 @@ def render_line(img, audio, text, mood, out, idx, start):
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *inputs,
                     "-filter_complex", ";".join(graph), "-map", f"[{last}]", "-map", "1:a",
                     "-af", "apad", "-t", f"{dur:.2f}", "-r", str(FPS),
-                    "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
+                    "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-maxrate", "8M", "-bufsize", "16M", "-pix_fmt", "yuv420p",
                     "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", out], check=True)
     return dur
 
@@ -189,7 +189,7 @@ def concat(clips, out, tmp):
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", lst,
                     "-c", "copy", out], check=True)
 
-def bed(src, dur, lufs, out, palindrome=False):
+def bed(src, dur, lufs, out, palindrome=False, soften=False):
     """যেকোনো ট্র্যাককে একই জোরে এনে ঠিক ভিডিওর দৈর্ঘ্যের 'বিছানা' বানানো (জোরের ওঠানামা ও ক্লিক ছাড়া)"""
     if palindrome:      # অ্যাম্বিয়েন্স: সামনে + উল্টো জুড়ে দিলে ঘোরানোর জোড়ায় কোনো ক্লিক হয় না
         work = out + ".pal.wav"
@@ -199,10 +199,27 @@ def bed(src, dur, lufs, out, palindrome=False):
         src = work
     fade = f"afade=t=in:d=1.5,afade=t=out:st={max(dur - 2.5, 0):.2f}:d=2.5"
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-stream_loop", "-1", "-i", src, "-t", f"{dur:.2f}",
-                    "-af", f"loudnorm=I={lufs}:TP=-3:LRA=7,aresample=48000,{fade}", "-ac", "2", out], check=True)
+                    "-af", f"{'lowpass=f=7500,' if soften else ''}loudnorm=I={lufs}:TP=-3:LRA=7,aresample=48000,{fade}",
+                    "-ac", "2", out], check=True)
     return out
 
-def add_music(video, mood, out, level=0.14, music_plan=None, ambience=None):
+def loudness_pass(src_audio, video, out, target=-14.0):
+    """দুই-পাস লিনিয়ার লাউডনেস: নীরব অংশের ফিসফিসানি ওপরে তোলে না (এক-পাস loudnorm এটা করত)"""
+    base = f"loudnorm=I={target}:TP=-2.0:LRA=11"
+    af = base
+    try:
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-i", src_audio, "-af", base + ":print_format=json",
+                            "-f", "null", "-"], capture_output=True, text=True, check=True)
+        m = json.loads(r.stderr[r.stderr.rindex("{"):r.stderr.rindex("}") + 1])
+        af = (f"{base}:measured_I={m['input_i']}:measured_TP={m['input_tp']}:measured_LRA={m['input_lra']}:"
+              f"measured_thresh={m['input_thresh']}:offset={m['target_offset']}:linear=true")
+    except Exception as e:
+        print("দুই-পাস লাউডনেস হয়নি, এক-পাসে:", type(e).__name__)
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", video, "-i", src_audio, "-map", "0:v", "-map", "1:a",
+                    "-af", af + ",alimiter=limit=0.8:level=disabled", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+                    "-ar", "48000", "-movflags", "+faststart", out], check=True)
+
+def add_music(video, mood, out, level=0.14, music_plan=None, ambience=None, cuts=None):
     """কণ্ঠ + (মিউজিক) + (পরিবেশের শব্দ)। মিউজিক কণ্ঠের নিচে ধীরে নামে ও ধীরে ওঠে, তাই ছবি বদলের বিরতিতে হঠাৎ ফুলে ওঠে না"""
     dur = duration(video)
     choice = (music_plan or {}).get("choice", "synth")
@@ -219,11 +236,11 @@ def add_music(video, mood, out, level=0.14, music_plan=None, ambience=None):
     n = 1
     if choice != "none":
         if choice == "library":
-            m = bed(track, dur, -27 if soft else -23, out + ".music.wav")
+            m = bed(track, dur, -27 if soft else -23, out + ".music.wav", soften=True)
         else:
             raw = out + ".synth.wav"
             auto.make_music(mood, dur, raw, int(dur * 1000))
-            m = bed(raw, dur, -27 if soft else -23, out + ".music.wav")
+            m = bed(raw, dur, -27 if soft else -23, out + ".music.wav", soften=True)
         inputs += ["-i", m]
         parts += [f"[{n}:a]anull[m]", "[m][key]sidechaincompress=threshold=0.03:ratio=3:attack=80:release=1500[d]"]
         labels.append("[d]")
@@ -234,16 +251,22 @@ def add_music(video, mood, out, level=0.14, music_plan=None, ambience=None):
         parts.append(f"[{n}:a]anull[amb]")
         labels.append("[amb]")
         n += 1
+    if cuts is not None and os.environ.get("TRANSITION_SFX") != "0":
+        import sfx
+        sfx.make(dur, cuts, out + ".sfx.wav", seed=int(dur * 1000))
+        inputs += ["-i", out + ".sfx.wav"]
+        parts.append(f"[{n}:a]anull[sfx]")
+        labels.append("[sfx]")
+        n += 1
+    mix = out + ".mix.wav"
     if len(labels) == 1:        # শুধু কণ্ঠ
-        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", video, "-af", "loudnorm=I=-14:TP=-1.5",
-                        "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
-                        "-movflags", "+faststart", out], check=True)
-        return
-    parts.append(f"{''.join(labels)}amix=inputs={len(labels)}:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5[a]")
-    cmd = ["ffmpeg", "-y", "-loglevel", "error"] + inputs + ["-filter_complex", ";".join(parts),
-           "-map", "0:v", "-map", "[a]", "-t", f"{dur:.2f}", "-c:v", "copy", "-c:a", "aac",
-           "-b:a", "192k", "-ar", "48000", "-movflags", "+faststart", out]
-    subprocess.run(cmd, check=True)
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", video, "-vn", "-ac", "2", "-ar", "48000", mix], check=True)
+    else:
+        parts.append(f"{''.join(labels)}amix=inputs={len(labels)}:duration=first:normalize=0[a]")
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error"] + inputs + ["-filter_complex", ";".join(parts),
+                        "-map", "[a]", "-t", f"{dur:.2f}", "-ac", "2", "-ar", "48000", mix], check=True)
+    loudness_pass(mix, video, out)
+    os.remove(mix)
 
 JOB = os.path.join(BASE, "job")   # ডিস্কে থাকে, তাই রিস্টার্টের পরও কাজ চালু রাখা যায়
 STATE = os.path.join(JOB, "state.json")
@@ -310,6 +333,18 @@ def build_pictures(state, plan, auds):
         clips.append(clip)
     return clips
 
+MAX_MB = 45
+
+def shrink(path):
+    """ফাইল ৪৫MB-এর বেশি হলে ছবির বিটরেট কমিয়ে ছোট করা (প্ল্যাটফর্ম ও Telegram-এর সীমার জন্য)"""
+    if os.path.getsize(path) <= MAX_MB * 1_000_000:
+        return
+    tmp = path + ".small.mp4"
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", path, "-c:v", "libx264", "-preset", "medium",
+                    "-crf", "24", "-maxrate", "5M", "-bufsize", "10M", "-pix_fmt", "yuv420p", "-c:a", "copy",
+                    "-movflags", "+faststart", tmp], check=True)
+    os.replace(tmp, path)
+
 def build(state):
     """শুধু বদলে যাওয়া দৃশ্য আবার তৈরি হয়; বাকিগুলো ক্যাশ থেকে আসে"""
     plan = state["script"]
@@ -320,7 +355,12 @@ def build(state):
         voice_mix = os.path.join(JOB, "voice.mp4")
         concat(clips, voice_mix, JOB)
         part = os.path.join(JOB, "final.part.mp4")
-        add_music(voice_mix, plan["mood"], part, 0.10 if plan["music_intensity"] == "soft" else 0.18, plan.get("music"), plan.get("ambience"))
+        t, cuts = 0.0, []
+        for c in clips[:-1]:
+            t += duration(c)
+            cuts.append(round(t, 2))
+        add_music(voice_mix, plan["mood"], part, 0.10 if plan["music_intensity"] == "soft" else 0.18, plan.get("music"), plan.get("ambience"), cuts)
+        shrink(part)
         os.replace(part, final)
     return final, clips
 

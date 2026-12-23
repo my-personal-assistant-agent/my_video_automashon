@@ -49,11 +49,18 @@ def facebook(path, title, caption, tags):
     url, token = f"{graph()}/{E('FB_PAGE_ID')}/video_reels", E("FB_PAGE_TOKEN")
     s = check(requests.post(url, data={"upload_phase": "start", "access_token": token}, timeout=60))
     rupload(s["upload_url"], path, token)
-    check(requests.post(url, data={
-        "upload_phase": "finish", "video_id": s["video_id"], "video_state": "PUBLISHED",
-        "title": title, "description": caption, "access_token": token}, timeout=120))
+    data = {"upload_phase": "finish", "video_id": s["video_id"], "video_state": "PUBLISHED",
+            "title": title, "description": caption, "access_token": token}
+    note = "AI লেবেল চাওয়া হয়েছে"
+    try:      # Reels-এর AI লেবেল প্যারামিটার (তৃতীয় পক্ষের নথি অনুযায়ী); না নিলে লেবেল ছাড়া পাঠানো হয়
+        check(requests.post(url, data={**data, "facebook_is_ai_generated": "true"}, timeout=120))
+    except RuntimeError as e:
+        if "HTTP 4" not in str(e):
+            raise
+        check(requests.post(url, data=data, timeout=120))
+        note = "AI লেবেল বসেনি, অ্যাপে নিজে চালু করুন"
     IDS["Facebook"] = s["video_id"]
-    return f"পাঠানো হয়েছে, Facebook প্রসেস করছে (video id {s['video_id']})"
+    return f"পাঠানো হয়েছে, Facebook প্রসেস করছে (video id {s['video_id']}; {note})"
 
 def instagram(path, title, caption, tags):
     ig, token = E("IG_USER_ID"), E("FB_PAGE_TOKEN")
@@ -163,9 +170,8 @@ def publish_all(path, data, status, save):
         save()
     return complete, report
 
-def notify(message, video=None):
+def _telegram(message, video=None):
     token, chat = E("TELEGRAM_BOT_TOKEN"), E("TELEGRAM_CHAT_ID")
-    print(message)
     if not token or not chat:
         return
     base = f"https://api.telegram.org/bot{token}"
@@ -178,3 +184,13 @@ def notify(message, video=None):
                                     files={"video": f}, timeout=300))
     except Exception as e:
         print("Telegram:", safe(e))
+
+def notify(message, video=None):
+    """রিপোর্ট: Telegram + (MESSENGER_PSID দেওয়া থাকলে) Facebook Messenger; ভিডিও শুধু Telegram-এ"""
+    print(message)
+    _telegram(message, video)
+    try:
+        import messenger
+        messenger.send(message)
+    except Exception as e:
+        print("Messenger:", safe(e))

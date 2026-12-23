@@ -47,7 +47,7 @@ def load():
             api = knowledge.yt()
             for m in knowledge.meta(api, new_ids[:8]):
                 try:
-                    lesson = knowledge.study(m, knowledge.top_comments(api, m["video_id"]))
+                    lesson, _line = knowledge.study_any(api, m)
                     store.put(f"knowledge/lessons/{m['video_id']}.json", lesson)
                     index = knowledge.get_index()
                     row = knowledge.index_row(lesson)

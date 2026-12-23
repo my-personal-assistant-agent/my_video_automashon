@@ -72,7 +72,7 @@ class Studio:
                f"[0:v]scale={OW}:{OH}:flags=lanczos,format=yuv420p[a];[2:v]format=rgba,fade=t=in:st=0.1:d=0.2:alpha=1[c];"
                "[a][c]overlay=eof_action=repeat,format=yuv420p[v]",
                "-map", "[v]", "-map", "1:a", "-af", "apad", "-t", f"{total:.2f}", "-r", str(FPS),
-               "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
+               "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-maxrate", "8M", "-bufsize", "16M", "-pix_fmt", "yuv420p",
                "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", out]
         pr = subprocess.Popen(cmd, stdin=subprocess.PIPE)
         last_q, comp = None, None

@@ -46,7 +46,7 @@ def gemini_call(model, body):
     """ব্যর্থ চেষ্টাও সীমার হিসাবে গোনা হয়; একটা কলে সর্বোচ্চ GEMINI_CALL_BUDGET সেকেন্ড (ডিফল্ট ৩০০)"""
     keys = [k for k, in numbered("GEMINI_API_KEY")]
     heavy = any("inline_data" in p or "file_data" in p for c in body.get("contents", []) for p in c.get("parts", []))
-    timeout = 180 if heavy else 150      # লম্বা গল্প লিখতে বেশি সময় লাগে
+    timeout = 100 if heavy else 60
     started, error, tried = time.time(), "কোনো GEMINI_API_KEY নেই", []
     with _lock:
       for rnd in range(3):               # সব মডেল ব্যস্ত (503) হলে একটু থেমে আবার পুরো দফা
@@ -55,7 +55,7 @@ def gemini_call(model, body):
             time.sleep(rnd * 20)
         for m in _models(model):
               for n, key in enumerate(keys[:2]):          # প্রতি মডেলে সর্বোচ্চ ২ চেষ্টা
-                  if time.time() - started > int(E("GEMINI_CALL_BUDGET") or 600):
+                  if time.time() - started > int(E("GEMINI_CALL_BUDGET") or 300):
                       raise RuntimeError(f"Gemini সময়সীমা পেরিয়েছে ({error}; চেষ্টা: {tried})")
                   _wait_slot()
                   try:

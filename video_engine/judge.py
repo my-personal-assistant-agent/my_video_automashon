@@ -7,7 +7,7 @@ RUBRIC = {"hook": 15, "story_twist": 15, "visual_quality": 15, "voice_emotion": 
           "audio_mix": 10, "distinctiveness": 10, "reference_fit": 10, "platform_fit": 5}   # যোগফল ১০০
 
 DEFAULT_PLATFORM = """Vertical 9:16, 1080x1920. Hook inside the first 2 seconds. Captions inside the safe area (clear of the
-bottom 20% where app buttons sit and the top 10%). 60-90 seconds is the target for stories. Voice clearly audible, music never
+bottom 20% where app buttons sit and the top 10%). 15-45 seconds is the sweet spot. Voice clearly audible, music never
 louder than voice, no clipping. Must not infringe copyright, show violence or hateful content, or mislead viewers.
 AI-generated content must be disclosed. Strong loopable or twist ending; invite comments."""
 
@@ -37,8 +37,8 @@ def hard_checks(video):
         fails.append({"stage": "render", "scene": None, "problem": "রেজোলিউশন 1080x1920 নয়", "fix": "9:16 রেন্ডার"})
     if not a:
         fails.append({"stage": "voice", "scene": None, "problem": "শব্দ নেই", "fix": "কণ্ঠ যোগ"})
-    if not 12 <= dur <= 180:
-        fails.append({"stage": "script", "scene": None, "problem": f"দৈর্ঘ্য {dur:.0f}s (১২–১৮০ চাই)", "fix": "দৃশ্য কমাও/বাড়াও"})
+    if not 12 <= dur <= 60:
+        fails.append({"stage": "script", "scene": None, "problem": f"দৈর্ঘ্য {dur:.0f}s (১২–৬০ চাই)", "fix": "দৃশ্য কমাও/বাড়াও"})
     if a:
         r = subprocess.run(["ffmpeg", "-i", video, "-af", "volumedetect", "-f", "null", "-"], capture_output=True, text=True)
         m = re.search(r"max_volume: (-?[\d.]+) dB", r.stderr)
@@ -47,7 +47,7 @@ def hard_checks(video):
             fails.append({"stage": "music", "scene": None, "problem": "শব্দ ক্লিপ করছে", "fix": "ভলিউম কমাও"})
         if mean and float(mean.group(1)) < -32:
             fails.append({"stage": "voice", "scene": None, "problem": "শব্দ খুব নিচু", "fix": "কণ্ঠ বাড়াও"})
-    if os.path.getsize(video) > 120_000_000:
+    if os.path.getsize(video) > 60_000_000:
         fails.append({"stage": "render", "scene": None, "problem": "ফাইল খুব বড়", "fix": "বিটরেট কমাও"})
     return fails
 
