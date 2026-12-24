@@ -1,6 +1,6 @@
 """পরিচালক এজেন্ট: বিষয় ঠিক করা, প্রয়োজনীয় শিক্ষা তুলে আনা, পরিকল্পনা, নিজের রেন্ডার যাচাই, সংশোধন"""
 import os, json, random, datetime, subprocess
-import providers, store, knowledge, calendar_info, voice, toon3d, assets
+import providers, store, knowledge, calendar_info, voice, toon3d, assets, channel_identity
 
 FORMATS = ("explainer", "poem", "toon", "toon3d", "cutout")
 TOONS = ("toon", "toon3d", "cutout")
@@ -97,6 +97,8 @@ jokes, dialogues and relatable situations in a place the viewer knows):
     "pause_after": 0 to 1.2 seconds,
     "shot": [ids of the characters visible in this scene, at most 3],
     "visual": English setting words (e.g. "tea shop on a busy street at night"); the set and time are read from it,
+    "action": a concrete visible action for this scene (e.g. hands over money, points at the sign, steps back),
+    "gesture": one of talk|point|shrug|hands_up|arms_open|crossed|thinking|listen,
     "set": optional, overrides the place for this scene, "time": optional,
     "objects": optional extra things for this scene only (same format as world.objects),
     "angle": one of %s (shot type: "wide" = establishing, shows the whole place: road, shops, vehicles, people; "medium"; "close";
@@ -197,7 +199,9 @@ def validate_toon(plan):
         s["speaker"] = s.get("speaker") if s.get("speaker") in ids else "narrator"
         shot = [c for c in s.get("shot", []) if c in ids][:3]
         s["shot"] = shot or ([s["speaker"]] if s["speaker"] in ids else ids[:1])
-        s["visual"] = str(s.get("visual", ""))[:80]
+        s["visual"] = str(s.get("visual", ""))[:160]
+        s["action"] = str(s.get("action", "reacts naturally"))[:180]
+        s["gesture"] = s.get("gesture") if s.get("gesture") in ("talk", "point", "shrug", "hands_up", "arms_open", "crossed", "thinking", "listen") else "talk"
     return scenes
 
 def validate(plan):
@@ -299,7 +303,7 @@ def make_plan(titles, report, extra=None):
     if explore and not plan.get("experiment"):
         plan["experiment"] = "নতুন ধরনের পরীক্ষা"
     plan["brief"] = {k: brief.get(k) for k in ("topic", "content_mode", "occasion", "target_seconds", "why_now")}
-    return plan
+    return channel_identity.apply(plan)
 
 def frames(clips, folder):
     out = []

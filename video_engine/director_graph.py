@@ -80,6 +80,7 @@ def decide(s):
         plan = agent.make_plan(s["titles"], s["report"], s["extra"])
         plan = agent.proofread(plan)
     plan = design.decide(plan, s["fingerprints"], s["directives"])
+    plan = channel_identity.apply(plan)
     plan = design.fetch(plan, p.JOB)
     plan = design.fetch_ambience(plan, p.JOB)
     with open(p.HISTORY, "w", encoding="utf-8") as f:
