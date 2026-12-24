@@ -75,3 +75,21 @@ def list_dir(prefix):
     except Exception:
         names = sorted((n for n in files() if n.startswith(prefix)), reverse=True)
         return [(n, "") for n in names]
+
+def list_files(prefix):
+    """[{path, blob}] (ফাইল বদলেছে কিনা বোঝার জন্য git blob ছাপ সহ); ফোল্ডার না থাকলে খালি"""
+    from huggingface_hub.hf_api import RepoFile
+    try:
+        return [{"path": f.path, "blob": str(getattr(f, "blob_id", "") or "")}
+                for f in api().list_repo_tree(E("HF_REPO"), path_in_repo=prefix.rstrip("/"), repo_type="dataset", recursive=True) if isinstance(f, RepoFile)]
+    except Exception:
+        return []
+
+def put_file(local, name):
+    api().upload_file(path_or_fileobj=local, path_in_repo=name, repo_id=E("HF_REPO"), repo_type="dataset")
+
+def get_file(name, dest):
+    import shutil
+    path = hf_hub_download(E("HF_REPO"), name, repo_type="dataset", token=E("HF_TOKEN"), force_download=True)
+    shutil.copy(path, dest)
+    return dest

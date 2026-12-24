@@ -3,9 +3,7 @@
 - সবচেয়ে পুরোনো অব্যবহৃত ফাইল আগে। কিছু না থাকলে এজেন্ট নিজেই গল্প বানায় (আগের মতো)।
 - সংলাপ ও বর্ণনা মানুষ-লেখা অবস্থায় থাকে; এজেন্ট শুধু মেটাডাটা বসায়: চরিত্রের চেহারা/কণ্ঠ, আবেগ, জায়গা, ক্যামেরা।
 লেখার ধরন (.md): `নাম: সংলাপ` প্রতি লাইনে; নামহীন লাইন = বর্ণনাকারী; (বন্ধনীর ভেতর) = মঞ্চ-নির্দেশ (বলা হয় না, শুধু আবেগ/জায়গার ইঙ্গিত); `# শিরোনাম`; `## দৃশ্য: জায়গা` ইঙ্গিত।
-.json: {"title","characters":[{name,look,voice}],"scenes":[{"speaker","text"}]} বা পুরো পরিকল্পনার ধাঁচ (scenes[].narration_bn)।
-নতুন সমর্থিত: scenes[].lines[] (প্রতিটি দৃশ্যের ভেতরে লাইনের তালিকা, speaker/narration_bn/emotion/pause_after সহ)।
-কীগুলো নমনীয়।"""
+.json: {"title","characters":[{name,look,voice}],"scenes":[{"speaker","text"}]} বা পুরো পরিকল্পনার ধাঁচ (scenes[].narration_bn)। কীগুলো নমনীয়।"""
 import os, re, json, hashlib, datetime
 import providers, store, uploaders
 
@@ -73,31 +71,14 @@ def _lines_from_text(text):
 CAMS = ("zoom_in", "static", "pan_right", "zoom_out", "pan_left", "tilt_up")
 TEXT_KEYS = ("narration_bn", "text", "line", "dialogue", "speech_bn", "সংলাপ", "বলে")
 SPK_KEYS = ("speaker", "character", "name", "চরিত্র")
-VOICES = ("male", "female", "child", "elder", "old_male", "old_female")
-
-def _norm_voice(v):
-    if v in ("male", "female", "child", "elder"):
-        return v
-    if v in ("old_male", "old_female"):
-        return "elder"
-    return "male"
-
-def _keep_keys(d):
-    return {k: d[k] for k in ("emotion", "intensity", "pause_after", "visual", "set", "time",
-                              "camera", "angle", "emphasis", "transition", "objects", "speech_bn",
-                              "location", "sound") if k in d}
 
 def _from_json(obj):
-    """JSON → (title, lines[], meta)। scenes[]-এর ভেতরে lines[] থাকলে সেগুলোও পড়ে।"""
     meta, rows = {}, None
     if isinstance(obj, list):
         rows = obj
     elif isinstance(obj, dict):
-        meta = {k: obj[k] for k in ("title", "description", "hashtags", "mood", "narrator", "format",
-                                     "world", "characters", "logline", "global_direction", "locations",
-                                     "recurring_props", "language", "aspect_ratio") if k in obj}
-        rows = next((obj[k] for k in ("scenes", "lines", "dialogue", "script")
-                     if isinstance(obj.get(k), list)), None)
+        meta = {k: obj[k] for k in ("title", "description", "hashtags", "mood", "narrator", "format", "world", "characters") if k in obj}
+        rows = next((obj[k] for k in ("scenes", "lines", "dialogue", "script") if isinstance(obj.get(k), list)), None)
     if not rows:
         raise ValueError("JSON-এ scenes/lines/dialogue কিছু পাওয়া যায়নি")
     out = []
@@ -108,43 +89,13 @@ def _from_json(obj):
             continue
         if not isinstance(r, dict):
             continue
-        # ---- নতুন: দৃশ্যের ভেতরে lines[] তালিকা ----
-        if isinstance(r.get("lines"), list):
-            scene_meta = {}
-            for mk in ("location", "time", "camera", "visual", "sound", "scene", "act"):
-                if mk in r:
-                    scene_meta[mk] = r[mk]
-            for ln in r["lines"]:
-                if not isinstance(ln, dict):
-                    continue
-                t = next((str(ln[k]).strip() for k in TEXT_KEYS if ln.get(k)), "")
-                if not t:
-                    continue
-                sp = next((str(ln[k]).strip() for k in SPK_KEYS if ln.get(k)), None)
-                if sp in ("narrator", "বর্ণনা", "বর্ণনাকারী"):
-                    sp = None
-                keep = _keep_keys(ln)
-                # দৃশ্যের মেটাডাটা লাইনে বসাও (লাইনে না থাকলে)
-                if scene_meta.get("location") and "set" not in keep:
-                    keep["set"] = scene_meta["location"]
-                if scene_meta.get("time") and "time" not in keep:
-                    keep["time"] = scene_meta["time"]
-                if scene_meta.get("camera") and "camera" not in keep:
-                    keep["camera"] = scene_meta["camera"]
-                if scene_meta.get("visual") and "visual" not in keep:
-                    keep["visual"] = scene_meta["visual"]
-                if scene_meta.get("sound") and "sound" not in keep:
-                    keep["sound"] = scene_meta["sound"]
-                out.append({"speaker": sp, "text": t, "dirs": [], "keep": keep})
-            continue
-        # ---- পুরোনো: দৃশ্যে সরাসরি লাইন ----
         t = next((str(r[k]).strip() for k in TEXT_KEYS if r.get(k)), "")
         if not t:
             continue
         sp = next((str(r[k]).strip() for k in SPK_KEYS if r.get(k)), None)
         if sp in ("narrator", "বর্ণনা", "বর্ণনাকারী"):
             sp = None
-        keep = _keep_keys(r)
+        keep = {k: r[k] for k in ("emotion", "intensity", "pause_after", "visual", "set", "time", "camera", "angle", "emphasis", "transition", "objects", "speech_bn") if k in r}
         out.append({"speaker": sp, "text": t, "dirs": [], "keep": keep})
     return meta.get("title"), out, meta
 
@@ -160,12 +111,18 @@ Return JSON {"title_bn": string (only if the script has no title), "description"
 "transition": one of %s}]}
 Vary places (set) and camera angle when the story moves; the first line uses angle "wide" so the viewer sees the place."""
 
-def _annotate(lines, meta):
-    import agent, toon3d
+def _annotate(lines, meta, fmt="toon3d"):
+    import agent, toon3d, assets
     brief = [{"i": i, "speaker": l["speaker"], "text": l["text"], "dirs": l["dirs"][:2]} for i, l in enumerate(lines)]
     try:
+        extra = ""
+        if fmt == "cutout":
+            extra = ("\nThe video uses picture assets. Available assets (use names exactly, else null and the engine generates one): "
+                     + json.dumps(assets.brief(), ensure_ascii=False)[:6000] + "\nAdd to each characters item \"asset\": name or null; add to each lines item \"background\": "
+                     "{\"asset\": name or null, \"prompt\": English description of the empty place} (change it whenever the place changes) and \"props\": [] (0-2 of {asset, prompt, u, scale}). "
+                     "Angles are only wide|medium|close.")
         res = providers.gemini_json(ANNOT % (json.dumps(brief, ensure_ascii=False)[:14000], agent.MOODS, "|".join(toon3d.GROUND),
-                                             agent.EMOTIONS, agent.CAMERAS, "|".join(toon3d.ANGLES), agent.TRANSITIONS))
+                                             agent.EMOTIONS, agent.CAMERAS, "|".join(toon3d.ANGLES), agent.TRANSITIONS) + extra)
         return res if isinstance(res, dict) else {}
     except Exception as e:
         print("নাটকের মেটাডাটা বসানো যায়নি, সাধারণ মানে চলবে:", uploaders.safe(e))
@@ -179,30 +136,26 @@ def build_plan(info):
     if name.endswith(".json"):
         try:
             title, lines, meta = _from_json(json.loads(info["text"]))
-        except Exception as e:
-            print("JSON পড়া যায়নি, টেক্সট হিসেবে চেষ্টা:", uploaders.safe(e))
+        except Exception:
             title, lines = _lines_from_text(info["text"])
     else:
         title, lines = _lines_from_text(info["text"])
     assert lines, "নাটকে কোনো লাইন পাওয়া যায়নি"
-    ann = _annotate(lines, meta)
+    fmt = (meta.get("format") if meta.get("format") in agent.TOONS else None) or (E("NATOK_FORMAT") if E("NATOK_FORMAT") in agent.TOONS else "toon3d")
+    ann = _annotate(lines, meta, fmt)
     chars, by_name = [], {}
     given = meta.get("characters") if isinstance(meta.get("characters"), list) else []
-    # মালিকের দেওয়া চরিত্র আগে, তারপর অ্যানোটেশনের চরিত্র
     for c in list(given) + list(ann.get("characters") or []):
-        if isinstance(c, dict) and c.get("name") and str(c["name"]).strip() not in by_name and len(chars) < 8:
+        if isinstance(c, dict) and c.get("name") and str(c["name"]).strip() not in by_name and len(chars) < 6:
             cid = re.sub(r"[^a-z0-9]", "", str(c.get("id", "")).lower())[:10] or f"c{len(chars) + 1}"
             while any(x["id"] == cid for x in chars):
                 cid += "x"
-            voice = c.get("voice")
-            if voice not in VOICES:
-                voice = "male"
-            ch = {"id": cid, "name": str(c["name"]).strip(), "look": str(c.get("look", "")), "voice": _norm_voice(voice)}
+            ch = {"id": cid, "name": str(c["name"]).strip(), "look": str(c.get("look", "")), "voice": c.get("voice"), "asset": c.get("asset")}
             chars.append(ch)
             by_name[ch["name"]] = ch
     for l in lines:                                      # মেটাডাটায় না থাকা বক্তা
         n = l["speaker"]
-        if n and n not in by_name and len(chars) < 8:
+        if n and n not in by_name and len(chars) < 6:
             ch = {"id": f"c{len(chars) + 1}", "name": n, "look": "person", "voice": ["male", "female"][len(chars) % 2]}
             chars.append(ch)
             by_name[n] = ch
@@ -218,35 +171,20 @@ def build_plan(info):
             last = [x for x in last if x != sid] + [sid]
         shot = (last[-3:] if not ch else ([sid] + [x for x in reversed(last[:-1])][:2])) or [chars[0]["id"]]
         text = l["text"]
-        # set/time: লাইনের keep-এ থাকলে সেটাই, না থাকলে অ্যানোটেশন, না থাকলে world/meta
-        world = meta.get("world") if isinstance(meta.get("world"), dict) else {}
-        set_val = a.get("set") or a.get("location") or ann.get("world", {}).get("set") or world.get("set")
-        time_val = a.get("time") or ann.get("world", {}).get("time") or world.get("time")
-        scenes.append({"speaker": sid, "narration_bn": text, "speech_bn": str(a.get("speech_bn") or text),
-                       "emotion": a.get("emotion"), "intensity": a.get("intensity", 0.5),
-                       "pause_after": a.get("pause_after", 0.35), "shot": shot,
-                       "visual": str(a.get("visual") or (l["dirs"][0] if l["dirs"] else "")),
-                       "set": set_val, "time": time_val,
-                       "camera": a.get("camera") or CAMS[i % len(CAMS)], "angle": a.get("angle"),
-                       "objects": a.get("objects"),
+        scenes.append({"speaker": sid, "narration_bn": text, "speech_bn": str(a.get("speech_bn") or text), "emotion": a.get("emotion"),
+                       "intensity": a.get("intensity", 0.5), "pause_after": a.get("pause_after", 0.35), "shot": shot,
+                       "visual": str(a.get("visual") or (l["dirs"][0] if l["dirs"] else "")), "set": a.get("set"), "time": a.get("time"),
+                       "camera": a.get("camera") or CAMS[i % len(CAMS)], "angle": a.get("angle"), "objects": a.get("objects"), "background": a.get("background"), "props": a.get("props"),
                        "emphasis": [w for w in (a.get("emphasis") or []) if isinstance(w, str) and w in text][:2],
                        "transition": a.get("transition") or "cut"})
-    fmt = (meta.get("format") if meta.get("format") in agent.TOONS else None) or \
-          (E("NATOK_FORMAT") if E("NATOK_FORMAT") in agent.TOONS else "toon3d")
     words = sum(len(s["narration_bn"].split()) for s in scenes)
-    world = meta.get("world") if isinstance(meta.get("world"), dict) else (ann.get("world") or {})
+    world = meta.get("world") or ann.get("world") or {}
     plan = {"title": str(meta.get("title") or title or ann.get("title_bn") or os.path.splitext(os.path.basename(name))[0])[:90],
-            "description": str(meta.get("description") or ann.get("description") or ""),
-            "hashtags": meta.get("hashtags") or ann.get("hashtags") or [],
-            "format": fmt, "mood": meta.get("mood") or ann.get("mood"),
-            "narrator": meta.get("narrator") or ann.get("narrator") or "female",
-            "music_intensity": "soft", "style_bible": "",
-            "world": {"set": world.get("set"), "time": world.get("time"),
-                      "objects": world.get("objects") or []},
-            "characters": chars, "scenes": scenes, "experiment": "",
-            "natok": {"name": name, "sha": info["sha"]},
-            "brief": {"topic": "নাটক: " + os.path.basename(name), "content_mode": "skit",
-                      "target_seconds": int(words / 2.4) + 4, "why_now": "মালিকের দেওয়া নাটক"}}
+            "description": str(meta.get("description") or ann.get("description") or ""), "hashtags": meta.get("hashtags") or ann.get("hashtags") or [],
+            "format": fmt, "mood": meta.get("mood") or ann.get("mood"), "narrator": meta.get("narrator") or ann.get("narrator") or "female",
+            "music_intensity": "soft", "style_bible": "", "world": {"set": (world or {}).get("set"), "time": (world or {}).get("time"), "objects": (world or {}).get("objects") or []},
+            "characters": chars, "scenes": scenes, "experiment": "", "natok": {"name": name, "sha": info["sha"]},
+            "brief": {"topic": "নাটক: " + os.path.basename(name), "content_mode": "skit", "target_seconds": int(words / 2.4) + 4, "why_now": "মালিকের দেওয়া নাটক"}}
     plan = agent.validate(plan)
     plan["natok_text"] = [s["narration_bn"] for s in plan["scenes"]]
     return plan

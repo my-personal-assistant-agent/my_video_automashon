@@ -10,3 +10,5 @@ hijri-converter
 opencv-python-headless
 langgraph>=0.6
 langgraph-checkpoint-sqlite
+rembg
+onnxruntime

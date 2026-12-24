@@ -6,7 +6,7 @@
 """
 import os, sys, json, time, uuid, shutil, random
 from typing import TypedDict, Any
-import providers, store, knowledge, uploaders, human, design, judge, compliance, agent, analytics, skills, natok
+import providers, store, knowledge, uploaders, human, design, judge, compliance, agent, analytics, skills, natok, assets
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 THREAD = os.path.join(BASE, "graph_thread.json")
@@ -51,6 +51,11 @@ def ingest(s):
         skill_text = skills.prompt()                       # skill/ ফোল্ডার: আপনার ও এজেন্টের শেখা স্কিল
     except Exception as e:
         print("স্কিল পড়া যায়নি:", uploaders.safe(e))
+    catalog = []
+    try:
+        catalog = assets.brief()                           # ছবি-ভাণ্ডার (assets/): চরিত্র/ব্যাকগ্রাউন্ড/প্রপের তালিকা
+    except Exception as e:
+        print("ছবি-ভাণ্ডার পড়া যায়নি:", uploaders.safe(e))
     nat = None
     try:
         nat = natok.take()                                 # natok/ ফোল্ডারে অব্যবহৃত নাটক থাকলে সেটাই হুবহু
@@ -58,7 +63,7 @@ def ingest(s):
             print("নাটক পাওয়া গেছে:", nat["name"])
     except Exception as e:
         print("natok/ পড়া যায়নি:", uploaders.safe(e))
-    extra = {"owner_directives": directives, "agent_skills": skill_text, "motion_guide": motion.guide(),
+    extra = {"owner_directives": directives, "agent_skills": skill_text, "asset_catalog": catalog, "motion_guide": motion.guide(),
              "variety_rule": "Recent videos are listed; this one must differ from them in at least two of: format, "
                              "mood, narrator, art style, music choice, hook type, pacing.",
              "recent_videos": fps[-6:]}
@@ -87,10 +92,13 @@ def render(s):
         path = os.path.join(p.JOB, name)
         if os.path.exists(path):
             os.remove(path)
-    final, clips = p.build({"script": s["plan"], "seed": s["seed"]})
+    plan = s["plan"]
+    if plan["format"] == "cutout":                           # ছবি ঠিক করা (ভাণ্ডার থেকে, না পেলে বানানো); আগে করা থাকলে মুহূর্তে
+        plan = assets.prepare(plan, os.path.join(p.JOB, "assets"))
+    final, clips = p.build({"script": plan, "seed": s["seed"]})
     keep = os.path.join(p.JOB, f"v{s['attempt']}.mp4")
     shutil.copy(final, keep)
-    return {"video": keep, "spans": judge.scene_times(clips)}
+    return {"video": keep, "spans": judge.scene_times(clips), "plan": plan}
 
 def judge_node(s):
     p = pipe()
@@ -148,7 +156,7 @@ def advise(s):
             print("প্রয়োজনীয় জিনিস আনা যায়নি:", uploaders.safe(e))
     fixable = [i for i in issues if i.get("stage") not in ("music", "render")]
     if fixable:
-        keep = {k: plan.get(k) for k in ("look_en", "art_style", "music", "ambience", "brief")}
+        keep = {k: plan.get(k) for k in ("look_en", "art_style", "music", "ambience", "brief", "cutout")}
         try:
             new = agent.revise(plan, [{"scene": i.get("scene"), "problem": i["problem"], "fix": i.get("fix")} for i in fixable],
                                s["extra"].get("motion_guide"))

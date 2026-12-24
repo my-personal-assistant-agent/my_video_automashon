@@ -37,7 +37,7 @@ def decide(plan, fingerprints, directives):
     m = out.get("music") or {}
     choice = m.get("choice") if m.get("choice") in ("library", "synth", "none") else "synth"
     plan["art_style"] = style
-    plan["look_en"] = STYLES[style] if plan.get("format") not in ("toon", "toon3d") else None
+    plan["look_en"] = STYLES[style] if plan.get("format") not in ("toon", "toon3d", "cutout") else None
     plan["music"] = {"choice": choice, "query": str(m.get("query", ""))[:80], "why": str(m.get("why", ""))[:200]}
     amb = out.get("ambience")
     plan["ambience"] = {"query": str(amb.get("query", ""))[:80], "why": str(amb.get("why", ""))[:200]} \

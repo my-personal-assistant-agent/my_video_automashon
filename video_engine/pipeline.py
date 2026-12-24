@@ -1,7 +1,7 @@
 import os, sys, json, hashlib, time, shutil, random, asyncio, subprocess
 import requests, edge_tts
 from PIL import Image, ImageOps, ImageDraw, ImageFont, ImageFilter, features
-import uploaders, auto, providers, store, analytics, agent, knowledge, voice, toon, toon3d
+import uploaders, auto, providers, store, analytics, agent, knowledge, voice, toon, toon3d, cutout
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 OUTBOX = os.path.join(BASE, "outbox")
@@ -285,17 +285,17 @@ def key(*parts):
 def build_toon(state, plan, auds):
     """২ডি টুন বা ৩ডি টুন: দুটোর স্টুডিও একই ইন্টারফেস (render)"""
     clips, studio = [], None
-    mood, is3d = plan["mood"], plan["format"] == "toon3d"
+    mood, is3d, iscut = plan["mood"], plan["format"] == "toon3d", plan["format"] == "cutout"
     scene_studio = toon3d.Studio3D(plan, state["seed"]) if is3d else None     # ৩ডি-তে দৃশ্যের স্থান/সময় আগের দৃশ্য থেকে ঠিক হয়
     for i, sc in enumerate(plan["scenes"]):
         ids = toon.ids_for(plan, i)
         prev = toon.ids_for(plan, i - 1) if i else []
-        world = (scene_studio.kinds[i], scene_studio.times[i], plan.get("world")) if is3d else ""
+        world = (scene_studio.kinds[i], scene_studio.times[i], plan.get("world")) if is3d else (json.dumps(plan.get("cutout"), sort_keys=True, default=str) if iscut else "")
         sig = key(plan["format"], i, json.dumps(sc, ensure_ascii=False), json.dumps(plan["characters"], ensure_ascii=False),
-                  ids, prev, auds[i], mood, state["seed"], json.dumps(world, ensure_ascii=False, default=str), "v3d2" if is3d else "")
+                  ids, prev, auds[i], mood, state["seed"], json.dumps(world, ensure_ascii=False, default=str), "v3d2" if is3d else ("vcut1" if iscut else ""))
         clip = os.path.join(JOB, f"clip_{sig}.mp4")
         if not os.path.exists(clip):
-            studio = studio or (scene_studio if is3d else toon.Studio(plan, state["seed"]))
+            studio = studio or (scene_studio if is3d else cutout.StudioCutout(plan, state["seed"]) if iscut else toon.Studio(plan, state["seed"]))
             cap = clip + ".cap.png"
             caption_png(sc["narration_bn"], sc["emphasis"], cap, bottom=1810)
             part = clip + ".part.mp4"
@@ -349,7 +349,7 @@ def build(state):
     """শুধু বদলে যাওয়া দৃশ্য আবার তৈরি হয়; বাকিগুলো ক্যাশ থেকে আসে"""
     plan = state["script"]
     auds, engine = voice.synth_all(plan, JOB)
-    clips = build_toon(state, plan, auds) if plan["format"] in ("toon", "toon3d") else build_pictures(state, plan, auds)
+    clips = build_toon(state, plan, auds) if plan["format"] in ("toon", "toon3d", "cutout") else build_pictures(state, plan, auds)
     final = os.path.join(JOB, "final.mp4")
     if not os.path.exists(final):
         voice_mix = os.path.join(JOB, "voice.mp4")

@@ -1,9 +1,9 @@
 """পরিচালক এজেন্ট: বিষয় ঠিক করা, প্রয়োজনীয় শিক্ষা তুলে আনা, পরিকল্পনা, নিজের রেন্ডার যাচাই, সংশোধন"""
 import os, json, random, datetime, subprocess
-import providers, store, knowledge, calendar_info, voice, toon3d
+import providers, store, knowledge, calendar_info, voice, toon3d, assets
 
-FORMATS = ("explainer", "poem", "toon", "toon3d")
-TOONS = ("toon", "toon3d")
+FORMATS = ("explainer", "poem", "toon", "toon3d", "cutout")
+TOONS = ("toon", "toon3d", "cutout")
 MODES = ("jokes_compilation", "explainer", "story", "poem", "skit", "motivation", "info")
 MOODS = ("romantic", "sad", "motivational", "devotional", "story", "thriller", "funny")
 CAMERAS = ("zoom_in", "zoom_out", "pan_left", "pan_right", "tilt_up", "tilt_down", "static")
@@ -113,13 +113,51 @@ Roads, shops, houses, trees, lamps, rickshaws and cars already exist in the stre
 story needs (a sign, a bench, a boat, a bed, a stall). Make the dialogue feel human: short reactions, interruptions, a running gag or a
 misunderstanding, and a final line that lands the twist.""" % (MOODS, EMOTIONS, "|".join(toon3d.ANGLES), CAMERAS, TRANSITIONS, toon3d.CATALOG)
 
+SPEC_CUTOUT = """Return JSON with this exact shape (format "cutout": real pictures. Characters, places and props are IMAGES (PNG/JPG) that are cut out and
+animated (breathing, talking, nodding, jumping, walking in), placed on a DIFFERENT background picture in each scene, with camera moves and time-of-day colour.
+This is the best-looking format. Use the image assets listed under "asset_catalog" in the knowledge below whenever they fit (use their names exactly); when
+nothing fits give "asset": null and write an English description so the engine generates a new picture):
+{"title": Bangla curiosity-inducing title,
+ "description": 2-3 Bangla sentences ending with a question for comments,
+ "hashtags": [8 words, no #],
+ "format": "cutout",
+ "mood": one of %s,
+ "narrator": "female" or "male",
+ "music_intensity": "soft" or "medium",
+ "target_seconds": number between 18 and 45,
+ "audience_feeling": the one feeling the viewer should have,
+ "share_trigger": why a viewer would share or tag a friend,
+ "experiment": empty string, or one sentence naming what is deliberately new,
+ "style_bible": English, one line: the art style every generated picture must share (e.g. "flat colourful 2D storybook illustration"),
+ "characters": [2 or 3 objects: {"id": short lowercase ascii id, "name": Bangla name, "asset": catalog character name or null,
+     "look": English: age, clothes with colours, hair, glasses or beard (needed when asset is null), "voice": "male" | "female" | "child" | "elder"}],
+ "scenes": [8 to 14 objects, each one spoken line:
+   {"speaker": a character id or "narrator",
+    "narration_bn": ONE natural spoken Bangla sentence of 3 to 9 words (shown as caption),
+    "speech_bn": same line written for text-to-speech (numbers spelled out, commas and "..." for pauses),
+    "emotion": one of %s,
+    "intensity": 0.1 to 1.0,
+    "pause_after": 0 to 1.2 seconds,
+    "shot": [ids of the characters visible in this scene, at most 3],
+    "visual": English words: the place and what is happening,
+    "background": {"asset": catalog background name or null, "prompt": English description of the empty place (used only when asset is null)},
+    "props": [0 to 2 of {"asset": catalog prop name or null, "prompt": English object description, "u": 0-1 horizontal position, "scale": 0.1-1.5 height relative to a person}],
+    "positions": optional {"<character id>": "left"|"center"|"right"},
+    "angle": "wide" (shows the whole place) | "medium" | "close" (the FIRST scene is "wide"),
+    "time": optional "day"|"dusk"|"night",
+    "camera": one of %s,
+    "emphasis": [1-2 exact words copied from narration_bn],
+    "transition": one of %s}]}
+The story must MOVE through at least 3 different places (different "background" in different scenes) unless it truly happens in one room; vary the angle almost every scene.
+Make the dialogue feel human: short reactions, interruptions, a misunderstanding or running gag, and a last line that lands the twist.""" % (MOODS, EMOTIONS, CAMERAS, TRANSITIONS)
+
 BRIEF = """You are the director of a Bangla vertical short-video channel. Decide what to make today.
 Today is %s (Bangladesh). Upcoming occasions: %s. Currently trending video titles in Bangladesh: %s.
 Our latest performance advice: %s. Past titles to avoid repeating: %s.
 Think from the VIEWER's side: who scrolls past at night, what do they feel, what would they send to a friend?
 Use an occasion only if it fits naturally within its window; otherwise pick an evergreen topic.
 %s
-Return JSON: {topic, angle (what makes it fresh), content_mode: one of %s, format: "explainer" (AI illustrations + captions) or "poem" (cinematic mood piece) or "toon" (moving 2D cartoon characters talking; skits, jokes, dialogue) or "toon3d" (moving 3D cartoon characters in a 3D street, shop, village, river, room or park built from code; skits and stories that need a real place and camera movement),
+Return JSON: {topic, angle (what makes it fresh), content_mode: one of %s, format: "explainer" (AI illustrations + captions) or "poem" (cinematic mood piece) or "toon" (moving 2D cartoon characters talking; skits, jokes, dialogue) or "toon3d" (moving 3D cartoon characters in a 3D street, shop, village, river, room or park built from code; skits and stories that need a real place and camera movement) or "cutout" (characters, places and props are real pictures cut out and animated, a different picture-background per scene; the best-looking choice for skits, dialogues and stories),
 target_seconds (18-45; shorter for jokes and sharp twists, longer for stories that need build-up),
 occasion (string or ""), keywords [up to 5 short words], why_now}"""
 
@@ -138,7 +176,7 @@ def obj_json(prompt, parts=None, model=None, tries=3):
     raise RuntimeError("Gemini বৈধ JSON অবজেক্ট দেয়নি")
 
 def spec_for(fmt):
-    return SPEC_TOON3D if fmt == "toon3d" else SPEC_TOON if fmt == "toon" else SPEC
+    return SPEC_CUTOUT if fmt == "cutout" else SPEC_TOON3D if fmt == "toon3d" else SPEC_TOON if fmt == "toon" else SPEC
 
 def validate_toon(plan):
     chars, seen = [], set()
@@ -147,7 +185,8 @@ def validate_toon(plan):
         if cid and cid not in seen and cid != "narrator" and len(chars) < (6 if plan.get("natok") else 3):
             seen.add(cid)
             chars.append({"id": cid, "name": str(c.get("name", cid))[:30], "look": str(c.get("look", ""))[:300],
-                          "voice": c.get("voice") if c.get("voice") in ("male", "female", "child", "elder") else "male"})
+                          "voice": c.get("voice") if c.get("voice") in ("male", "female", "child", "elder") else "male",
+                          "asset": (str(c.get("asset"))[:60] if c.get("asset") else None)})
     assert chars, "কোনো চরিত্র নেই"
     plan["characters"] = chars
     ids = [c["id"] for c in chars]
@@ -177,6 +216,25 @@ def validate(plan):
                 s["time"] = s.get("time") if s.get("time") in toon3d.SKY else None
                 s["objects"] = toon3d.validate_world({"objects": s.get("objects")})["objects"][:8]
                 s["angle"] = s.get("angle") if s.get("angle") in toon3d.ANGLES else None
+        if plan["format"] == "cutout":
+            ids = [c["id"] for c in plan["characters"]]
+            for s in scenes:
+                b = s.get("background")
+                b = {"prompt": b} if isinstance(b, str) else (b if isinstance(b, dict) else {})
+                s["background"] = {"asset": (str(b["asset"])[:60] if b.get("asset") else None), "prompt": (str(b.get("prompt") or s.get("visual") or "")[:240] or None)}
+                props = []
+                for pr in (s.get("props") or [])[:3]:
+                    if isinstance(pr, dict) and (pr.get("asset") or pr.get("prompt")):
+                        try:
+                            props.append({"asset": (str(pr["asset"])[:60] if pr.get("asset") else None), "prompt": (str(pr["prompt"])[:160] if pr.get("prompt") else None),
+                                          "u": min(max(float(pr.get("u", .8)), 0), 1), "scale": (min(max(float(pr["scale"]), .1), 3) if pr.get("scale") else None)})
+                        except (TypeError, ValueError):
+                            pass
+                s["props"] = props
+                pos = s.get("positions")
+                s["positions"] = {k: v for k, v in pos.items() if k in ids and v in ("left", "center", "right")} if isinstance(pos, dict) else {}
+                s["time"] = s.get("time") if s.get("time") in ("day", "dusk", "night") else None
+                s["angle"] = s.get("angle") if s.get("angle") in ("wide", "medium", "close") else None
     else:
         scenes = [s for s in plan["scenes"] if s.get("narration_bn") and s.get("image_prompt_en")][:12]
         assert len(scenes) >= 4, "খুব কম দৃশ্য"
@@ -272,13 +330,15 @@ def review(plan, clips, folder, total_seconds):
 def revise(plan, issues, guide=None):
     new = obj_json(
         f"You are the director. The reviewer found these problems:\n{json.dumps(issues, ensure_ascii=False)}\n"
-        f"Current plan:\n{json.dumps({k: plan[k] for k in plan if k != 'lines'}, ensure_ascii=False)}\n"
+        f"Current plan:\n{json.dumps({k: plan[k] for k in plan if k not in ('lines', 'cutout', 'natok_text')}, ensure_ascii=False)}\n"
         f"Motion guide for camera/transition choices (pick by the emotion of the line):\n{(guide or '')[:3500]}\n"
         "Change ONLY the affected scenes and keep everything else identical so unchanged scenes need no "
         f"re-rendering.\n{spec_for(plan['format'])}")
     if plan.get("natok"):
         new["natok"] = plan["natok"]
     new = validate(new)
+    if plan.get("cutout"):
+        new["cutout"] = plan["cutout"]
     new["brief"] = plan.get("brief")
     if plan.get("natok"):
         import natok
