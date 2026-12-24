@@ -1,7 +1,7 @@
 import os, sys, json, hashlib, time, shutil, random, asyncio, subprocess
 import requests, edge_tts
 from PIL import Image, ImageOps, ImageDraw, ImageFont, ImageFilter, features
-import uploaders, auto, providers, store, analytics, agent, knowledge, voice, toon, toon3d, cutout
+import uploaders, auto, providers, store, analytics, agent, knowledge, voice, toon, toon3d, cutout, parallax
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 OUTBOX = os.path.join(BASE, "outbox")
@@ -124,10 +124,16 @@ def render_explainer(scene, img, img_end, audio, out):
            f"y='{y.format(n=n)}':d={n}:s={W}x{H}:fps={FPS}")
     cap = out + ".cap.png"
     caption_png(scene["narration_bn"], scene["emphasis"], cap)
-    inputs = ["-i", img, "-i", audio, "-framerate", str(FPS), "-loop", "1", "-t", f"{dur:.2f}", "-i", cap]
-    graph = [f"[0:v]{cam}[a]"]
+    base = None
+    if parallax.enabled():                         # ২.৫ডি: গভীরতা-ভিত্তিক ক্যামেরা (ব্যর্থ হলে আগের জুম)
+        try:
+            base = parallax.make_base(img, dur, scene["camera"], out + ".px.mp4", img_end)
+        except Exception as e:
+            print("প্যারালাক্স ব্যর্থ, সাধারণ জুম:", type(e).__name__, str(e)[:120])
+    inputs = ["-i", base or img, "-i", audio, "-framerate", str(FPS), "-loop", "1", "-t", f"{dur:.2f}", "-i", cap]
+    graph = ["[0:v]null[a]" if base else f"[0:v]{cam}[a]"]
     last = "a"
-    if img_end:                                   # আগে/পরে: মাঝপথে ক্রসফেড
+    if img_end and not base:                      # আগে/পরে: মাঝপথে ক্রসফেড
         inputs += ["-i", img_end]
         graph += [f"[3:v]{cam},format=rgba,fade=t=in:st={dur * 0.45:.2f}:d=0.4:alpha=1[b]",
                   "[a][b]overlay=eof_action=pass[ab]"]
@@ -140,6 +146,8 @@ def render_explainer(scene, img, img_end, audio, out):
                     "-map", "[v]", "-map", "1:a", "-af", "apad", "-t", f"{dur:.2f}", "-r", str(FPS),
                     "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-maxrate", "8M", "-bufsize", "16M", "-pix_fmt", "yuv420p",
                     "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", out], check=True)
+    if base and os.path.exists(base):
+        os.remove(base)
 
 def render_line(img, audio, text, mood, out, idx, start):
     color, grade = MOODS[mood][3:]
@@ -152,11 +160,17 @@ def render_line(img, audio, text, mood, out, idx, start):
     if idx % 2:                       # রেফারেন্সের মতো মাঝে মাঝে সাদাকালো
         grade = "hue=s=0,eq=brightness=-0.08:contrast=1.08"
     zoom = f"min(1.02+0.00035*(on+{int(start * FPS)}),1.20)"
-    graph = [f"[0:v]scale=2160:3840:flags=lanczos,zoompan=z='{zoom}':x='iw/2-(iw/zoom/2)':"
-             f"y='ih/2-(ih/zoom/2)':d={frames}:s={W}x{H}:fps={FPS},{grade},"
-             f"boxblur=18:2:enable='lt(t,0.22)',vignette=PI/4.5,noise=alls=5:allf=t,"
-             f"fade=t=in:d=0.3[v0]"]
-    inputs = ["-i", img, "-i", audio]
+    base = None
+    if parallax.enabled():
+        try:
+            base = parallax.make_base(img, dur, ["zoom_in", "pan_right", "zoom_out", "pan_left"][idx % 4], out + ".px.mp4", None, phase=idx * .37)
+        except Exception as e:
+            print("প্যারালাক্স ব্যর্থ, সাধারণ জুম:", type(e).__name__, str(e)[:120])
+    tail = f"boxblur=18:2:enable='lt(t,0.22)',vignette=PI/4.5,noise=alls=5:allf=t,fade=t=in:d=0.3[v0]"
+    graph = [f"[0:v]{grade},{tail}" if base else
+             f"[0:v]scale=2160:3840:flags=lanczos,zoompan=z='{zoom}':x='iw/2-(iw/zoom/2)':"
+             f"y='ih/2-(ih/zoom/2)':d={frames}:s={W}x{H}:fps={FPS},{grade},{tail}"]
+    inputs = ["-i", base or img, "-i", audio]
     for i, png in enumerate(pngs):
         at = spoken[i] if i < len(spoken) else dur * i / len(words)
         inputs += ["-framerate", str(FPS), "-loop", "1", "-t", f"{dur:.2f}", "-i", png]
@@ -180,6 +194,8 @@ def render_line(img, audio, text, mood, out, idx, start):
                     "-af", "apad", "-t", f"{dur:.2f}", "-r", str(FPS),
                     "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-maxrate", "8M", "-bufsize", "16M", "-pix_fmt", "yuv420p",
                     "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", out], check=True)
+    if base and os.path.exists(base):
+        os.remove(base)
     return dur
 
 def concat(clips, out, tmp):

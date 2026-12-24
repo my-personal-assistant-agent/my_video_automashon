@@ -196,14 +196,6 @@ def pose_for(a, t):
     p.update(armL=ua, foreL=fa, armR=ub, foreR=fb)
     if lt < 0.45 and a.get("hop_on_start"): p["hop"] = abs(math.sin(lt / 0.45 * math.pi * 2)) * 24
     if walking > 0: sw = math.sin(t * 14) * 22 * walking; p["legL"], p["legR"] = sw, -sw; p["bob"] += abs(math.sin(t * 14)) * 5 * walking; p["armL"] += -sw * .6; p["armR"] += sw * .6
-    gesture = a.get("gesture", "talk")
-    if gesture == "point": ua, fa, ub, fb = 72, -38, 8, -8
-    elif gesture == "shrug": ua, fa, ub, fb = 48, -25, 48, 25
-    elif gesture == "hands_up": ua, fa, ub, fb = 115, -35, 115, 35
-    elif gesture == "arms_open": ua, fa, ub, fb = 82, -12, 82, 12
-    elif gesture == "crossed": ua, fa, ub, fb = -48, 82, -48, -82
-    elif gesture == "thinking": ua, fa, ub, fb = 65, -75, 4, -4
-    elif gesture == "listen": ua, fa, ub, fb = 5, 3, 5, -3
     lvl = 0 if not sp else (0 if amp < .06 else 1 if amp < .22 else 2 if amp < .5 else 3)
     if lvl == 0: mouth = {"smile_big": "smile", "wobble": "wobble", "o": "o"}.get(expr[2], expr[2]) if not sp else ("smile" if expr[2] not in ("frown",) else "frown")
     elif lvl == 1: mouth = "small"

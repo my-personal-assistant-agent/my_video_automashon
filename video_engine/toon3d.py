@@ -6,7 +6,7 @@ import numpy as np, cv2
 import toon_art as T
 import toon as T2
 
-CW, CH, OW, OH = 900, 1600, 1080, 1920
+CW, CH, OW, OH = 720, 1280, 1080, 1920
 RFPS, FPS = 24, 30            # ৩ডি ২৪fps-এ আঁকা হয়, ffmpeg ৩০fps করে দেয়
 KMAX = 8                      # এক পলিগনে সর্বোচ্চ কোণ
 FOCAL = (CH / 2) / math.tan(math.radians(30))
@@ -656,7 +656,7 @@ def ease(x): return T2.ease(x)
 
 class Studio3D:
     def __init__(s, plan, seed):
-        s.plan, s.seed = plan, seed; s.designs = {c["id"]: T.design_from_look(c.get("look", ""), c.get("voice", "male"), c["id"], c.get("design_seed", seed)) for c in plan["characters"]}
+        s.plan, s.seed = plan, seed; s.designs = {c["id"]: T.design_from_look(c.get("look", ""), c.get("voice", "male"), c["id"], seed) for c in plan["characters"]}
         s.home = {c["id"]: k for k, c in enumerate(plan["characters"])}; s.worlds = {}
         w = plan.get("world") or {}; s.base_kind = w.get("set") if w.get("set") in GROUND else "street"; s.base_time = w.get("time") if w.get("time") in SKY else "day"
         s.base_objs = w.get("objects") or []; s.kinds, s.times, s.angles = [], [], []; last, lt = s.base_kind, s.base_time
@@ -753,8 +753,7 @@ class Studio3D:
                     f = ease(tq / .5); side = -1 if xs[j] < 0 else 1; x = xs[j] + (1 - f) * side * 4.0; walk = 1.0 - f * .2; yaw = (1 - f) * (-side * 90) + f * yaw
                 talking = cid == spk and tq < d - .25; amp = float(env[min(int(tq * T.ANIM_FPS), len(env) - 1)]) if talking else 0.0
                 a = dict(id=cid, emotion=emo if (cid == spk or len(ids) == 1) else ("neutral" if emo in ("angry", "surprised") else emo), speaking=talking, amp=amp, ph=(s.home[cid] * 1.7) % 6.28,
-                         look=(1 if xs[j] < xs[ids.index(spk)] else -1) if (spk in ids and cid != spk) else 0, local_t=tq, hop_on_start=(emo in ("surprised", "excited", "scared") and cid == spk), walk=walk,
-                         gesture=(sc.get("gesture", "talk") if cid == spk else "listen"))
+                         look=(1 if xs[j] < xs[ids.index(spk)] else -1) if (spk in ids and cid != spk) else 0, local_t=tq, hop_on_start=(emo in ("surprised", "excited", "scared") and cid == spk), walk=walk)
                 pose = T.pose_for(a, T0 + tq); dd = s.designs[cid]
                 dyn.shadow(sx + x, 0, .5 * {"child": .62, "elder": .95, "adult": 1.0}[dd["age"]] + .15); dyn.push(sx + x, 0, 0, yaw); build_character(dyn, dd, a, pose, tq); dyn.pop()
             tgt = tgt_l + off
