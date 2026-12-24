@@ -98,10 +98,9 @@ HF dataset-এ তিনটা ফোল্ডার (ফাইলের নম�
 **সীমা (সৎ কথা):** এটা স্থির ছবিকে নড়ানো (পুতুল-নাচের মতো), ছবি আসলে হাত-পা নাড়ায় না। ভালো ফল পেতে ভালো মানের কাটা চরিত্র আর আবেগের ছবি দিন। মুখ খোলা-বন্ধ শুধু কার্টুন-ধরনের ছবিতে চালু (Gemini `mouth_overlay` বলে দেয়)।
 
 
-# v18: Channel Identity + Recurring Cast + Acting Direction
-- `video_engine/channel_identity.py`: channel-wide visual/story identity lock. Normal episodes are locked to `toon3d`, with a stable Bangladesh 3D-cartoon look, palette, caption rules and camera language. `natok` keeps its owner-selected format.
-- `video_engine/channel_cast.json`: automatically created recurring-cast registry. When a character name returns, the same look, voice, ID and deterministic design seed are reused. Scene speaker/shot references are remapped safely.
-- `agent.py`: each 3D scene now carries a visible action and acting gesture (`point`, `shrug`, `hands_up`, `arms_open`, `crossed`, `thinking`, `listen`).
-- `toon_art.py` and `toon3d.py`: gesture directions drive character arm poses; recurring characters use stable design seeds.
-- `toon3d.py`: internal 3D render resolution increased from 720×1280 to 900×1600 before final 1080×1920 output for cleaner edges. This increases render time.
-- Honest limitation: this remains a procedural OpenCV 3D renderer, not a full 3D animation package. It can improve consistency, framing and acting, but will not automatically match high-end Blender/Unreal character detail.
+# v18: ছবিতে ২.৫ডি প্যারালাক্স (explainer ও poem)
+প্রতিটা ছবির গভীরতা ছোট একটা মডেল (MiDaS small ONNX, CPU-তে চলে, ~৬৬MB, প্রথমবার GitHub থেকে নেমে `~/.cache/video_engine/`-এ থাকে) মাপে। ক্যামেরা নড়লে কাছের জিনিস (মানুষ, সিট) বেশি আর দূরের জিনিস (জানালার বাইরের শহর) কম সরে, তাই ছবি সত্যিকারের ক্যামেরার মতো ঘোরে। আগের শুধু-জুমের জায়গায় এটা বসেছে: `explainer`-এ দৃশ্যের `camera` (zoom_in/zoom_out/pan_left/pan_right/tilt_up/tilt_down/static) অনুযায়ী, `poem`-এ ধীরে ঘোরা/জুম। আগে/পরে ছবির ক্রসফেডও আছে।
+- বন্ধ করতে: `PARALLAX=0`। মডেল নামাতে না পারলে বা কোনো ছবিতে ব্যর্থ হলে নিজে আন্দাজি গভীরতায়/আগের জুমে চলে, ভিডিও আটকায় না।
+- নিজের মডেল: `DEPTH_MODEL_URL` (ONNX, ইনপুট 1x3x256x256, আউটপুট inverse depth), `DEPTH_MODEL_PATH`।
+- সময়: দৃশ্যপ্রতি প্রায় ৪-৫ সেকেন্ড বাড়তি (৩ সেকেন্ডের দৃশ্যে)।
+- সীমা: স্থির ছবির ভেতর ঘোরা, তাই চরিত্র নিজে হাত-মুখ নাড়ায় না; ক্যামেরা বেশি ঘোরালে ধারে সামান্য বিকৃতি আসে, তাই সরণ ছোট রাখা হয়েছে।
