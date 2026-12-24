@@ -96,3 +96,12 @@ HF dataset-এ তিনটা ফোল্ডার (ফাইলের নম�
 **চালু করতে:** `APP_ENV`-এ `FORCE_FORMAT=cutout`, অথবা এজেন্ট নিজে বেছে নেবে (সে ছবির তালিকা দেখতে পায়)। নাটকের জন্য `NATOK_FORMAT=cutout`।
 
 **সীমা (সৎ কথা):** এটা স্থির ছবিকে নড়ানো (পুতুল-নাচের মতো), ছবি আসলে হাত-পা নাড়ায় না। ভালো ফল পেতে ভালো মানের কাটা চরিত্র আর আবেগের ছবি দিন। মুখ খোলা-বন্ধ শুধু কার্টুন-ধরনের ছবিতে চালু (Gemini `mouth_overlay` বলে দেয়)।
+
+
+# v18: Channel Identity + Recurring Cast + Acting Direction
+- `video_engine/channel_identity.py`: channel-wide visual/story identity lock. Normal episodes are locked to `toon3d`, with a stable Bangladesh 3D-cartoon look, palette, caption rules and camera language. `natok` keeps its owner-selected format.
+- `video_engine/channel_cast.json`: automatically created recurring-cast registry. When a character name returns, the same look, voice, ID and deterministic design seed are reused. Scene speaker/shot references are remapped safely.
+- `agent.py`: each 3D scene now carries a visible action and acting gesture (`point`, `shrug`, `hands_up`, `arms_open`, `crossed`, `thinking`, `listen`).
+- `toon_art.py` and `toon3d.py`: gesture directions drive character arm poses; recurring characters use stable design seeds.
+- `toon3d.py`: internal 3D render resolution increased from 720×1280 to 900×1600 before final 1080×1920 output for cleaner edges. This increases render time.
+- Honest limitation: this remains a procedural OpenCV 3D renderer, not a full 3D animation package. It can improve consistency, framing and acting, but will not automatically match high-end Blender/Unreal character detail.
