@@ -1,13 +1,13 @@
 name: Bangla Shorts Pipeline
 on:
   schedule:
-    - cron: "0 11 * * *"   # বিকেল ৫টা: ফল দেখা ও রিপোর্ট
+    - cron: "0 10 * * *"   # বিকেল ৪টা: রিসার্চার, ফল দেখা ও বিশ্লেষণ
     - cron: "0 14 * * *"   # রাত ৮টা: নতুন ভিডিও
   workflow_dispatch:
     inputs:
       mode:
         type: choice
-        options: [new, analyze]
+        options: [new, research]
         default: new
 permissions:
   contents: read
@@ -33,12 +33,14 @@ jobs:
             video_engine/.tiktok_refresh
             video_engine/graph_thread.json
             video_engine/graph_state.sqlite
+            video_engine/vendor
           key: state-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: state-
       - name: ভিডিও বানানো ও আপলোড
         env:
           APP_ENV: ${{ secrets.APP_ENV }}
-          MODE: ${{ (github.event.schedule == '0 11 * * *' || inputs.mode == 'analyze') && 'analyze' || 'new' }}
+          MODE: ${{ (github.event.schedule == '0 10 * * *' || inputs.mode == 'research') && 'research' || 'new' }}
+          FORCE_RESEARCH: ${{ inputs.mode == 'research' && '1' || '' }}
         run: |
           printf '%s\n' "$APP_ENV" | tr -d '\r' > video_engine/.env
           bash video_engine/run.sh
@@ -52,6 +54,7 @@ jobs:
             video_engine/.tiktok_refresh
             video_engine/graph_thread.json
             video_engine/graph_state.sqlite
+            video_engine/vendor
           key: state-${{ github.run_id }}-${{ github.run_attempt }}
       - name: schedule চালু রাখা (পাবলিক রিপোতে ৬০ দিন নিষ্ক্রিয়তায় বন্ধ হয়)
         if: always()
