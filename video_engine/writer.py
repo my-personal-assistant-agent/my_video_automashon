@@ -1,0 +1,107 @@
+"""নাট্যকার এজেন্ট (LangGraph): Groq ফ্রি API-র ChatGPT ওপেন মডেল (openai/gpt-oss-120b) দিয়ে নাটক লেখে।
+
+outline (গল্প + চরিত্র) → dialogue (দৃশ্য ও সংলাপ) → check ─(ত্রুটি, একবার)→ dialogue
+ফ্রি সীমা ছোট (মিনিটে ~৮০০০ টোকেন), তাই দুই ভাগে ছোট অনুরোধ।
+"""
+import json, time, datetime
+from typing import TypedDict
+import agent, assets, calendar_info, data_manager as dm
+from llm import _grok, grok_keys, estimate_tokens
+from tools.net import safe
+
+def available():
+    return bool(grok_keys()) and all(k.startswith("gsk_") for k in grok_keys())
+
+def ask(prompt):
+    for attempt in range(3):
+        try:
+            return json.loads(_grok(prompt, None, True))
+        except (RuntimeError, ValueError) as e:
+            if attempt == 2:
+                raise
+            print("নাট্যকার: আবার চেষ্টা,", safe(e)[:100])
+            time.sleep(61)                                  # প্রতি-মিনিটের সীমা পার হওয়া
+
+def trim(data, limit):
+    text = json.dumps(data, ensure_ascii=False)
+    while estimate_tokens(text) > limit and len(text) > 200:
+        text = text[:int(len(text) * .85)]
+    return text
+
+class S(TypedDict, total=False):
+    titles: list; extra: dict; outline: dict; plan: dict; problem: str; tries: int
+
+def outline(s):
+    today = datetime.date.today()
+    names = [{k: a.get(k) for k in ("name", "kind", "look")} for a in assets.brief() if a["kind"] == "character"]
+    out = ask(
+        "You are a Bangla natok (drama) writer for 30-45 second vertical videos. Invent ONE original story; never copy an existing "
+        "script, song or poem. Use the analysis of our audience. Return JSON: {title (Bangla, curiosity), topic, "
+        "story (5 sentences: hook in first 2 seconds, conflict, escalation, twist, payoff), mood (one of " + ", ".join(agent.MOODS) + "), "
+        "description (2 Bangla sentences ending with a question), hashtags [8, no #], style_bible (English, one line art style), "
+        "characters: [2 or 3 of {id (short lowercase ascii), name (Bangla), personality, speaking_style, voice: male|female|child|elder, "
+        "asset (existing character name or null), look (English: age, clothes, colours, hair)}]}.\n"
+        f"Date: {today}. Occasions: {trim(calendar_info.upcoming(today), 300)}\n"
+        f"Existing character pictures: {trim(names, 500)}\n"
+        f"Owner notes (follow them): {trim(s['extra'].get('owner_directives'), 600)}\n"
+        f"Audience analysis: {trim(dm.read('data/analysis/brief.json', {}), 1600)}\n"
+        f"Do not repeat these titles: {trim(s['titles'][-25:], 500)}")
+    return {"outline": out, "tries": 0}
+
+def dialogue(s):
+    o = s["outline"]
+    fix = f"\nYour previous answer was rejected: {s['problem']}. Fix it." if s.get("problem") else ""
+    out = ask(
+        "Write the screenplay for this Bangla natok as 8 to 12 scenes, one spoken line each. Dialogue must sound like real people: "
+        "short reactions, interruptions, each character keeps their own way of speaking. Return JSON: {scenes: [{speaker (character id "
+        "or \"narrator\"), narration_bn (ONE spoken Bangla sentence, 3-9 words), emotion (one of " + ", ".join(agent.EMOTIONS) + "), "
+        "pause_after (0-1.2), shot [visible character ids], background: {prompt (English, the empty place)}, visual (English), "
+        "angle: wide|medium|close (first is wide), camera: " + "|".join(agent.CAMERAS) + ", transition: " + "|".join(agent.TRANSITIONS) + ", "
+        "emphasis [1 word copied from narration_bn]}]}. Use at least 3 places unless the story needs one room; keep the background "
+        "prompt identical while the place does not change." + fix + "\nStory: " + trim(o, 2200))
+    return {"plan": {**{k: o.get(k) for k in ("title", "description", "hashtags", "mood", "style_bible", "characters")},
+                     "narrator": "female", "scenes": out.get("scenes") or []}, "tries": s["tries"] + 1}
+
+def check(s):
+    plan = {k: v for k, v in json.loads(json.dumps(s["plan"])).items() if v is not None}    # খালি ঘর বাদ
+    try:
+        plan["scenes"] = [{k: v for k, v in x.items() if v is not None} for x in plan["scenes"]]
+        ids = {str(c.get("id")) for c in plan.get("characters") or []}
+        assert plan.get("title"), "title missing"
+        assert len(plan["scenes"]) >= 8, "fewer than 8 scenes"
+        unknown = {x.get("speaker") for x in plan["scenes"]} - ids - {"narrator"}
+        assert not unknown, f"unknown speaker ids {sorted(map(str, unknown))}"
+        assert all(1 <= len(str(x.get("narration_bn", "")).split()) <= 14 for x in plan["scenes"]), "every line needs 1-14 words"
+        for x in plan["scenes"]:
+            x["speech_bn"] = x.get("speech_bn") or x["narration_bn"]
+        plan = agent.validate(plan)
+    except (AssertionError, AttributeError, TypeError, KeyError) as e:
+        return {"problem": str(e) or type(e).__name__}
+    words = sum(len(x["narration_bn"].split()) for x in plan["scenes"])
+    plan["brief"] = {"topic": s["outline"].get("topic"), "content_mode": "skit", "occasion": "",
+                     "target_seconds": int(words / 2.4) + 4, "why_now": "বিশ্লেষকের নির্দেশনা থেকে"}
+    plan["experiment"], plan["writer"] = "", "groq:gpt-oss-120b"
+    return {"plan": plan, "problem": ""}
+
+def next_step(s):
+    if not s["problem"]:
+        return "done"
+    if s["tries"] >= 2:
+        raise RuntimeError("নাট্যকার বৈধ নাটক দিতে পারেনি: " + s["problem"])
+    return "dialogue"
+
+def build_graph():
+    from langgraph.graph import StateGraph, START, END
+    g = StateGraph(S)
+    for fn in (outline, dialogue, check):
+        g.add_node("write_" + fn.__name__, fn)
+    g.add_edge(START, "write_outline")
+    g.add_edge("write_outline", "write_dialogue")
+    g.add_edge("write_dialogue", "write_check")
+    g.add_conditional_edges("write_check", next_step, {"dialogue": "write_dialogue", "done": END})
+    return g.compile()
+
+def write(titles, extra):
+    plan = build_graph().invoke({"titles": [t for t in titles if t], "extra": extra})["plan"]
+    dm.write(f"data/scripts/{datetime.datetime.utcnow():%Y%m%d_%H%M%S}.json", plan)
+    return plan
