@@ -1,0 +1,74 @@
+{
+ "type": "object",
+ "required": [
+  "actions",
+  "objects"
+ ],
+ "properties": {
+  "actions": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "required": [
+     "actor",
+     "type"
+    ],
+    "properties": {
+     "actor": {
+      "type": "string"
+     },
+     "type": {
+      "type": "string"
+     },
+     "target": {
+      "type": "string"
+     },
+     "duration": {
+      "type": "number",
+      "minimum": 0.05
+     }
+    }
+   }
+  },
+  "objects": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "required": [
+     "id",
+     "type"
+    ],
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "type": {
+      "type": "string",
+      "enum": [
+       "door",
+       "chair",
+       "table",
+       "cup",
+       "book",
+       "phone"
+      ]
+     },
+     "place": {
+      "type": "string",
+      "enum": [
+       "left",
+       "center",
+       "right"
+      ]
+     },
+     "on": {
+      "type": "string"
+     },
+     "state": {
+      "type": "string"
+     }
+    }
+   }
+  }
+ }
+}
