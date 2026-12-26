@@ -38,3 +38,12 @@ video_engine/
 - নিজের ছবি: `video_engine/assets/characters|backgrounds|props/`
 - নাটক: `natok/`, স্কিল: `skill/` (HF dataset)
 - শুধু লার্নিং লুপ: `cd video_engine && python -m learning.loop`
+
+## দৃশ্যের ভেতরে কাজ (world ও interaction)
+- scene_planner (একবার LLM) → timeline/timeline_validator.py (যাচাই, continuity) → stage.js (deterministic)
+- ফোল্ডার: animation/, world/, interaction/, camera/, timeline/, qa/, tests/
+- বস্তু: দরজা, চেয়ার, টেবিল, কাপ, বই, ফোন (কোডে আঁকা)। বন্ধ করতে `.env`-এ `SCENE_ACTIONS=0`
+- স্কিল: HF dataset-এর `skills/` (প্রথম রানে skill_seeds/ থেকে তৈরি; আপনার বদল চাপা পড়ে না)
+- ছবির উৎস/লাইসেন্স: HF `data/assets/`; ভিডিও যাচাই: job/qa_report.json
+- পরীক্ষা: `cd video_engine && python -m unittest discover -s tests -t .`
+- ডেমো দৃশ্য: `python -m tests.demo_scene demo_out`
