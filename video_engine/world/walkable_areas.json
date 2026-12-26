@@ -1,0 +1,18 @@
+{
+ "default": {
+  "u": [
+   0.07,
+   0.93
+  ],
+  "above": 0.045,
+  "below": 0.03
+ },
+ "markers": {
+  "left": 0.22,
+  "center": 0.5,
+  "right": 0.78,
+  "inside_marker": 0.5,
+  "offscreen_left": -0.15,
+  "offscreen_right": 1.15
+ }
+}
