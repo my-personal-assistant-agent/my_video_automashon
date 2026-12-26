@@ -241,6 +241,13 @@ def _upload(path, name):
 def make_character(ch, seed, folder):
     """চরিত্রের চেহারার বর্ণনা থেকে একটি দাঁড়ানো ছবি → কাটা → ভাণ্ডারে"""
     look = ch.get("look") or "person"
+    if (os.environ.get("CHARACTER_SOURCE") or "puppet") != "image":          # কোডে আঁকা: সামনে/পাশে/পেছনে একই চেহারা
+        import puppet, provenance
+        voice = ch.get("voice") or "male"
+        art = puppet.build(look, voice, ch["id"], folder)["main"]
+        provenance.record(art["preview"], "code_generated", "owner_generated")
+        return {"path": art["preview"], "puppet": ch["id"], "name": os.path.basename(art["preview"])[:-4], "look": look, "voice": voice,
+                "style": "cartoon", "facing": "front", "mouth_overlay": True}
     h = hashlib.md5(f"{look}{ch.get('voice')}".encode()).hexdigest()[:8]
     name = f"gen_{slug(ch['id'])}_{h}"
     raw, png = os.path.join(folder, name + "_raw.png"), os.path.join(folder, name + ".png")

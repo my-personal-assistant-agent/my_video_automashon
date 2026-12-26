@@ -12,7 +12,7 @@ from tools import audio_tools as voice
 import asset_processing, video_shuter, video_render
 import data_manager, researcher, analyst, writer, scene_planner, provenance
 from learning import skills
-from qa import render_checks
+from qa import render_checks, animation_checks
 from job import duration
 from tools import hf_tools as store
 from learning import knowledge
@@ -109,7 +109,13 @@ def render(s):
         s["plan"] = scene_planner.plan_actions(s["plan"])
     auds, _ = voice.synth_all(s["plan"], p.JOB)
     plan, manifest = asset_processing.run(s["plan"], p.JOB)                  # ছবি জোগাড় ও প্রক্রিয়া
-    clips = video_shuter.run(plan, manifest, auds, p.JOB, s["seed"])         # PixiJS দৃশ্য
+    for attempt in range(3):
+        try:
+            clips = video_shuter.run(plan, manifest, auds, p.JOB, s["seed"])     # PixiJS দৃশ্য
+            break
+        except animation_checks.ActionError as e:          # মাপে ব্যর্থ দৃশ্য পরিকল্পক শুধরে আবার
+            if attempt == 2 or not scene_planner.repair(plan, e.scene, e.issues):
+                raise
     final = video_render.run(plan, clips, auds, p.JOB)                       # অডিও + ভিডিও → mp4
     qa = render_checks.report(final, [video_render.clip_info(c).get("qa") for c in clips],
                               sum(duration(c) for c in clips),

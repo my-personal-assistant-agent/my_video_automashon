@@ -10,6 +10,7 @@ from llm import _llm
 from job import duration
 from timeline import timeline_validator as tv
 from qa import animation_checks
+import scene_planner
 
 E = os.environ.get
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -95,13 +96,13 @@ MODULES = ("world/world_coordinates.js", "world/collision.js", "world/path_plann
 PAGE = '<!doctype html><meta charset="utf-8"><body style="margin:0"><script src="/pixi.js"></script>' + "".join(f'<script src="/{m}"></script>' for m in MODULES)
 
 def add_timeline(plan, sc, spec, world):
-    """action থাকলে (বা একই জায়গায় আগের বস্তু থাকলে) spec-এ timeline বসায়; কথা শুরুর আগের সময় = lead"""
+    """action থাকলে (বা একই জায়গায় আগের বস্তু থাকলে) spec-এ timeline বসায়; কথা শুরুর আগের সময় = lead। ফল: যাচাইয়ের ভুল"""
     loc = tv.location(sc)
     objects = [{k: v for k, v in o.items() if k != "location" and v is not None} for o in plan.get("objects") or []
                if " ".join(str(o.get("location", "")).lower().split())[:120] == loc]
     actions = sc.get("actions") or []
     if not actions and not objects:
-        return
+        return []
     from PIL import Image
     with Image.open(spec["bg"]) as im:
         bg = {"w": im.width, "h": im.height, "ground": spec["ground"], "person": spec["person"]}
@@ -113,14 +114,17 @@ def add_timeline(plan, sc, spec, world):
     res = tv.build(actions, objects, [{"id": a["id"], "x": a["x"], "tall": a["tall"]} for a in spec["actors"]],
                    sc.get("speaker"), speech, bg, ANGLE_K[spec["angle"]], old)
     if res["errors"]:
-        print("দৃশ্যের action বাদ (যাচাইয়ে ভুল):", res["errors"][:3])
-        return
+        return res["errors"]
     world[loc] = res["state"]
     lead = int(round(res["lead"] * ANIM_FPS)) / ANIM_FPS
     spec.update(timeline=res["timeline"], lead=lead, env=[0.0] * int(round(lead * ANIM_FPS)) + spec["env"], speech=lead + speech,
                 frames=int(round(max(res["duration"] + float(sc.get("pause_after", .35)) + .2, lead + speech + .2) * FPS)))
     for a in spec["actors"]:
         a["enter"] = False                                     # হাঁটা এখন timeline থেকে
+    return []
+
+def strict():
+    return E("STRICT_ACTIONS") != "0"
 
 def scene_spec(s, i):
     plan, man, sc = s["plan"], s["manifest"], s["plan"]["scenes"][i]
@@ -141,7 +145,7 @@ def scene_spec(s, i):
         x = {"left": .25, "center": .5, "right": .75}.get((sc.get("positions") or {}).get(cid), slots[j])
         right = x < .5 or (x == .5 and j % 2 == 0)
         voice = next((c.get("voice") for c in plan["characters"] if c["id"] == cid), "male")
-        actors.append({"id": cid, "sheet": man["chars"][cid]["sheet"], "rig": rig, "x": x, "speaking": speaking, "emotion": mine,
+        actors.append({"id": cid, "sheet": man["chars"][cid]["sheet"], "rig": rig, "views": {v: ch["variants"][v] for v in ("side", "back") if v in ch["variants"]}, "x": x, "speaking": speaking, "emotion": mine,
                        "enter": cid not in prev, "flip": rig["facing"] in ("left", "right") and (rig["facing"] == "left") == right,
                        "tall": CHAR_H.get(voice, 1.0), "phase": (j * 1.7 + len(cid)) % 6.28})
     props = []
@@ -162,7 +166,15 @@ def timeline(s):
     specs, world = [], {}
     for i, sc in enumerate(s["plan"]["scenes"]):
         spec = scene_spec(s, i)
-        add_timeline(s["plan"], sc, spec, world)
+        errors = add_timeline(s["plan"], sc, spec, world)
+        for _ in range(2):                                     # ভুল হলে পরিকল্পক ভুলটা দেখে শুধরে দেয়
+            if not (errors and strict() and scene_planner.repair(s["plan"], i, errors)):
+                break
+            errors = add_timeline(s["plan"], sc, spec, world)
+        if errors:
+            if strict():
+                raise animation_checks.ActionError(i, errors)
+            print("দৃশ্যের action বাদ (STRICT_ACTIONS=0):", errors[:3])
         specs.append(spec)
     return {"specs": specs, "tries": 0}
 
@@ -223,18 +235,13 @@ def shoot(s):
                         page.goto(ORIGIN)
                         page.evaluate("spec => window.stage.load(spec)", _with_urls(spec, files))
                         qa = None
-                        if spec.get("timeline"):               # আঁকার আগে মাপ; গুরুতর সমস্যা হলে শুধু এই দৃশ্য সরল করে
+                        if spec.get("timeline"):               # আঁকার আগে মাপ; ব্যর্থ হলে দৃশ্য বাতিল
                             qa = animation_checks.check([page.evaluate("k => window.stage.probe(k)", k)
-                                                         for k in animation_checks.sample_frames(spec["frames"])])
-                            if animation_checks.serious(qa):
-                                print("অ্যানিমেশন QA ব্যর্থ, action ছাড়া:", qa["issues"][:3])
-                                qa["retried"] = True
-                                page.close()
-                                page = browser.new_page(viewport={"width": W, "height": H})
-                                page.route(ORIGIN + "**", serve)
-                                page.goto(ORIGIN)
-                                page.evaluate("spec => window.stage.load(spec)",
-                                              _with_urls({k: v for k, v in spec.items() if k != "timeline"}, files))
+                                                         for k in animation_checks.sample_frames(spec["frames"])], spec["timeline"])
+                            if animation_checks.failed(qa):
+                                if strict():
+                                    raise animation_checks.ActionError(paths.index(out), qa["issues"])
+                                print("অ্যানিমেশন QA সতর্কতা:", qa["issues"][:3])
                         with open(out + ".json", "w", encoding="utf-8") as f:
                             json.dump({"lead": spec.get("lead", 0), "qa": qa}, f, ensure_ascii=False)
                         ff = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "image2pipe", "-framerate", str(FPS), "-i", "-",

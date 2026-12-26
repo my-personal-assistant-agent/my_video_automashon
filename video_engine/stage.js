@@ -56,42 +56,49 @@
         const def = S.timeline.types[o.type], art = V22.art(o.type, def.size);
         art.back.tint = S.tint;
         layer.addChild(art.back);
+        if (art.front && art.front.children.length) { art.front.tint = S.tint; layer.addChild(art.front); }
         objects.push({ ...o, def, art });
       }
     }
     for (const a of S.actors) {
-      const tex = await sheet(a.sheet), R = a.rig;
-      const root = new PIXI.Container(), shadow = new PIXI.Graphics(), nodes = { root };
-      root.sortableChildren = true;
-      for (const p of R.parts) {                       // অভিভাবক আগে আসে
-        const node = new PIXI.Container(), img = sprite(tex[p.frame], ...p.pivot);
-        node.sortableChildren = true;
-        img.tint = S.tint;
-        node.addChild(img);
-        node.position.set(...p.at);
-        node.zIndex = p.z;
-        nodes[p.parent].addChild(node);
-        nodes[p.name] = node;
-      }
-      let mouth = null;
-      if (R.mouth) {
-        mouth = new PIXI.Graphics().ellipse(0, 0, 1, 1).fill(0x46122a);
-        mouth.position.set(...R.mouth);
-        mouth.zIndex = 1;
-        nodes.head.addChild(mouth);
-      }
-      const lids = (R.eyes || []).map(([x, y, r]) => {
-        const g = new PIXI.Graphics().ellipse(0, 0, r * 1.15, r).fill(R.skin)
-          .moveTo(-r, r * .1).lineTo(r, r * .1).stroke({ width: Math.max(2, r * .22), color: 0x2a1a14 });
-        g.position.set(x, y);
-        g.tint = S.tint;
-        g.zIndex = 1;
-        nodes.head.addChild(g);
-        return g;
-      });
+      const tex = await sheet(a.sheet), shadow = new PIXI.Graphics(), views = {};
+      const make = R => {
+        const root = new PIXI.Container(), nodes = { root };
+        root.sortableChildren = true;
+        for (const p of R.parts) {                       // অভিভাবক আগে আসে
+          const node = new PIXI.Container(), img = sprite(tex[p.frame], ...p.pivot);
+          node.sortableChildren = true;
+          img.tint = S.tint;
+          node.addChild(img);
+          node.position.set(...p.at);
+          node.zIndex = p.z;
+          nodes[p.parent].addChild(node);
+          nodes[p.name] = node;
+        }
+        let mouth = null;
+        if (R.mouth) {
+          mouth = new PIXI.Graphics().ellipse(0, 0, 1, 1).fill(0x46122a);
+          mouth.position.set(...R.mouth);
+          mouth.zIndex = 1;
+          nodes.head.addChild(mouth);
+        }
+        const lids = (R.eyes || []).map(([x, y, r]) => {
+          const g = new PIXI.Graphics().ellipse(0, 0, r * 1.15, r).fill(R.skin)
+            .moveTo(-r, r * .1).lineTo(r, r * .1).stroke({ width: Math.max(2, r * .22), color: 0x2a1a14 });
+          g.position.set(x, y);
+          g.tint = S.tint;
+          g.zIndex = 1;
+          nodes.head.addChild(g);
+          return g;
+        });
+return { rig: R, root, nodes, mouth, lids };
+      };
+      views.front = make(a.rig);
+      for (const [name, R] of Object.entries(S.timeline ? a.views || {} : {})) views[name] = make(R);
       shadow.ellipse(0, 0, 1, 1).fill({ color: 0x000000, alpha: .3 });
-      layer.addChild(shadow, root);
-      actors.push({ ...a, root, nodes, mouth, lids, shadow });
+      layer.addChild(shadow);
+      for (const v of Object.values(views)) { layer.addChild(v.root); v.root.visible = v === views.front; }
+      actors.push({ ...a, ...views.front, views, shadow });
     }
 
     fx = new PIXI.Container();
@@ -211,9 +218,28 @@
     const st = TL.object(o, t), unit = person * V22.world.depthScale(st.v, S.ground), p = o.def.points[name] || [0, -o.def.size[1] / 2];
     return [tx + st.u * bg.width + p[0] * (name === "top" ? o.side || 1 : 1) * unit, ty + st.v * bg.height + (p[1] - st.lift) * unit];
   }
+  // পাশ থেকে হাঁটা: মাটিতে থাকা পা শরীরের সমান গতিতে পেছনে যায়, তাই পিছলায় না
+  function gait(R, dist, w) {
+    const shin = V22.rig.at(R, "shin_r"), foot = V22.rig.at(R, "foot_r"), L = shin[1] + foot[1], step = L * .8;
+    const n = dist / step, out = { drop: 0 };
+    for (const side of ["l", "r"]) {
+      const c = (n + (side === "r" ? 0 : 1)) % 2, stance = c < 1, f = stance ? c : c - 1;
+      const x = stance ? step * (.5 - f) : step * (V22.ease(f) - .5);
+      const th = Math.asin(V22.clamp(x / L, -.9, .9)) * w, knee = stance ? 0 : .9 * Math.sin(Math.PI * f) * w;
+      out["thigh_" + side] = -th;
+      out["shin_" + side] = knee;
+      out["foot_" + side] = stance ? th : th * .5 - knee * .5;
+      out["uarm_" + side] = th * .9;                                   // বিপরীত হাত সামনে
+      out["farm_" + side] = -.35 * w;
+      out["hand_" + side] = 0;
+      if (stance) { out.drop = L * (1 - Math.cos(th)); out.stance = side; out.step = Math.floor(n); }
+    }
+    return out;
+  }
   function pose(a, st, angles, s, x, y) {
     const R = a.rig, N = a.nodes, sit = st.sit;
-    const flip = a.rig.facing !== "front" && st.facing ? (R.facing === "left") === (st.facing === "right") : a.flip;
+    const side = a.viewName === "side";
+    const flip = side ? st.facing === "left" : a.rig.facing !== "front" && st.facing ? (R.facing === "left") === (st.facing === "right") : a.flip;
     a.root.scale.set(flip ? -s : s, s);
     // বসা: শরীর আসনে নামে, সামনে থেকে উরু খাটো দেখায়
     let drop = 0;
@@ -228,10 +254,23 @@
     }
     if (N.skirt) N.skirt.scale.y = 1 - .3 * sit;
     N.torso.y = R.parts.find(p => p.name === "torso").at[1];
+    a.gait = null;
     if (!R.limbs) return;
+    if (side && st.walk > 0 && V22.rig.at(R, "shin_r")) {
+      const g = gait(R, st.dist * bg.width / s, Math.min(1, st.walk));
+      for (const k of Object.keys(g)) if (N[k]) angles[k] = g[k];
+      a.root.y = y + g.drop * s + Math.abs(Math.sin(performanceTime * 9)) * .03 * st.walk * a.rig.height * s;   // ওপরের হপ বাতিল
+      a.gait = g;
+    } else if (st.walk > 0) {                          // সামনে/পেছনে হাঁটা: পা পালা করে ওঠে
+      for (const [d, sign] of [["l", 1], ["r", -1]]) {
+        const lift = Math.max(0, sign * Math.sin(performanceTime * 8)) * st.walk;
+        for (const k of ["thigh_", "shin_", "foot_"]) if (N[k + d]) angles[k + d] = 0;
+        if (N["thigh_" + d]) N["thigh_" + d].scale.y = 1 - .14 * lift;
+      }
+    }
     const blend = (name, v, w) => { angles[name] = (angles[name] || 0) * (1 - w) + v * w; };
     if (st.hold && V22.rig.has(R, st.hold.arm)) {
-      const out = st.hold.arm === "l" ? 1 : -1;
+      const out = side ? -1 : st.hold.arm === "l" ? 1 : -1;       // পাশ থেকে দুই হাতই সামনে ভাঁজ হয়
       blend("uarm_" + st.hold.arm, out * S.timeline.poses.hold.uarm, 1);
       blend("farm_" + st.hold.arm, out * S.timeline.poses.hold.farm, 1);
     }
@@ -269,7 +308,13 @@
       o.art.back.scale.set(unit / 1000);
       o.art.back.zIndex = z;
       o.art.back.visible = !(holder && holder.root.alpha < .5);
-      if (o.art.leaf) o.art.leaf.scale.x = 1 - .82 * st.open;          // কবজায় ঘোরা (পার্শ্বদৃশ্যের সংকোচন)
+      if (o.art.update) {                              // কবজায় ঘোরা
+        o.art.update(st.open);
+        o.art.front.position.copyFrom(o.art.back.position);
+        o.art.front.scale.copyFrom(o.art.back.scale);
+        o.art.front.zIndex = z + 2;
+        o.screen = { x, y, unit };
+      }
     }
   }
 
@@ -277,7 +322,8 @@
   function probe(k) {
     frame(k);
     const t = k / FPS;
-    return { t, actors: actors.map(a => {
+    const objs = TL ? Object.fromEntries(objects.map(o => { const q = TL.object(o, t); return [o.id, { state: q.state, open: q.open, holder: q.holder }]; })) : {};
+    return { t, k, objects: objs, path_failed: TL ? TL.failed : [], actors: actors.map(a => {
       const st = a.state, sc = a.screen;
       if (!st) return { id: a.id, x: a.root.x, y: a.root.y, visible: true };
       let hand_err = null;
@@ -287,7 +333,15 @@
         const w = V22.rig.wrist(a.rig, d, ang), r = a.root;
         hand_err = Math.hypot(r.x + w[0] * r.scale.x - a.reach.target[0], r.y + w[1] * r.scale.y - a.reach.target[1]) / sc.h;
       }
-      return { id: a.id, u: st.u, v: st.v, x: a.root.x, y: a.root.y, h: sc.h, action: st.action, alpha: st.alpha, speaking: a.speaking && st.speaking,
+      let plant = null;                                // মাটিতে থাকা পায়ের অবস্থান (ব্যাকগ্রাউন্ডের সাপেক্ষে)
+      const g = a.gait;
+      if (g && g.stance && st.walk > .99) {
+        const R = a.rig, d = g.stance, at = n => V22.rig.at(R, n + d);
+        const th = a.nodes["thigh_" + d].rotation, kn = a.nodes["shin_" + d].rotation;
+        const fx = at("thigh_")[0] - Math.sin(th) * at("shin_")[1] - Math.sin(th + kn) * at("foot_")[1];
+        plant = { key: d + g.step, x: (a.root.x + fx * a.root.scale.x - bg.x) / bg.width };
+      }
+      return { id: a.id, view: a.viewName, plant, limbs: a.rig.limbs, u: st.u, v: st.v, x: a.root.x, y: a.root.y, h: sc.h, action: st.action, alpha: st.alpha, speaking: a.speaking && st.speaking,
                foot_gap: (a.root.y - sc.base_y) / sc.h, walk: st.walk, sit: st.sit, hand_err,
                blocked: st.walk > .5 && V22.collision.blocked(st.u, st.v, TL.obstacles) };
     }) };
@@ -328,6 +382,12 @@
 
     for (const a of actors) {
       const st = TL && TL.actor(a.id, t);
+      if (st) {                                       // এই মুহূর্তে কোন দিকের রিগ
+        const name = a.views[st.view] ? st.view : "front";
+        for (const [n, v] of Object.entries(a.views)) v.root.visible = n === name;
+        Object.assign(a, a.views[name]);
+        a.viewName = name;
+      }
       const speaking = st ? (a.speaking && st.speaking) : a.speaking;
       const depth = st ? V22.world.depthScale(st.v, S.ground) : 1;
       const hpx = person * COUNT_K[actors.length] * a.tall * depth, s = hpx / a.rig.height, say = speaking ? amp : 0;
@@ -377,13 +437,27 @@
       a.shadow.scale.set(a.rig.width * s * .42, a.rig.width * s * .07);
       a.shadow.zIndex = gy - 1;
       if (st) {
-        const z = V22.depth(st.inside ? S.ground - .05 : st.v, 5);
+        const door = st.door && objects.find(o => o.id === st.door);
+        const z = door ? V22.depth(TL.object(door, t).v, 1) : V22.depth(st.v, 5);
         a.root.zIndex = z; a.shadow.zIndex = z - 1;
         a.root.alpha = a.shadow.alpha = st.alpha;
         a.state = st; a.screen = { x: a.root.x, y: a.root.y, s, h: hpx, base_y };
       }
     }
-    if (TL) drawObjects(t, tx, ty, person);
+    if (TL) {
+      drawObjects(t, tx, ty, person);
+      for (const a of actors) {                        // দরজার ভেতরে: ফাঁকের বাইরে অংশ দেয়ালের আড়ালে
+        const door = a.state && a.state.door && objects.find(o => o.id === a.state.door);
+        for (const v of Object.values(a.views)) v.root.mask = null;
+        if (a.clip) a.clip.visible = false;
+        if (!door || !door.screen) continue;
+        if (!a.clip) { a.clip = new PIXI.Graphics(); a.root.parent.addChild(a.clip); }
+        const { x, y, unit } = door.screen, w = door.def.size[0] * unit, h = door.def.size[1] * unit;
+        a.clip.clear().rect(x - w / 2, y - h, w, h).fill(0xffffff);
+        a.clip.visible = true;
+        a.root.mask = a.clip;
+      }
+    }
 
     moveEffect(t);
     caption.alpha = clamp((t - (S.lead || 0) - .1) / .2, 0, 1);

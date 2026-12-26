@@ -35,6 +35,7 @@ motion_guide.md
 natok.py
 natok_template.md
 provenance.py
+puppet.py
 qa/__init__.py
 qa/animation_checks.py
 qa/render_checks.py

@@ -86,6 +86,22 @@ def source(s):
     os.makedirs(s["folder"], exist_ok=True)
     return {"plan": plan, "items": items}
 
+def puppets(s):
+    """puppet চরিত্রের তিন দিক (main/side/back) সরাসরি রিগের আকারে যোগ; কাটা বা জোড়া খোঁজা লাগে না"""
+    import puppet
+    items = []
+    for it in s["items"]:
+        m = it["meta"]
+        if it["kind"] != "character" or not m.get("puppet"):
+            items.append(it)
+            continue
+        for view, art in puppet.build(m["look"], m["voice"], m["puppet"], os.path.dirname(m["path"])).items():
+            items.append({"kind": "character", "id": it["id"], "variant": view, "path": art["preview"], "parts": art["parts"],
+                          "joints_of": art["joints_of"], "size": art["size"], "skin": art["skin"], "ok": True, "puppet": True,
+                          "meta": {**m, "mouth": art["mouth"]},
+                          "pose": {"eyes": art["eyes"], "eye_size": art["eye_size"], "mouth": art["mouth"], "skirt": art["skirt"], "source": "vision"}})
+    return {"items": items}
+
 def needs_cut(s):
     return "cut_background" if any(i["kind"] != "background" and not has_alpha(i["path"]) for i in s["items"]) else "crop_resize"
 
@@ -388,7 +404,7 @@ def rig(s):
         eyes, skin = [], None
         if m.get("style", "cartoon") in ("cartoon", "anime") and p.get("eyes"):
             r = p["eye_size"] * w / 2
-            skin = _skin(it["path"], p["eyes"][0][0] * w, p["eyes"][0][1] * h, r * 1.3)
+            skin = it.get("skin") or _skin(it["path"], p["eyes"][0][0] * w, p["eyes"][0][1] * h, r * 1.3)
             eyes = [rel(e) + [r] for e in p["eyes"]] if skin is not None else []
         it["rig"] = {"height": h, "width": w, "facing": m.get("facing", "front"), "parts": parts,
                      "mouth": rel(mo) if mo else None, "eyes": eyes, "skin": skin, "skirt": p["skirt"],
@@ -462,12 +478,12 @@ def export(s):
 def build_graph():
     from langgraph.graph import StateGraph, START, END
     g = StateGraph(S)
-    for fn in (source, cut_background, crop_resize, pose, segment, rig, sprite_sheet, export):
+    for fn in (source, cut_background, crop_resize, puppets, pose, segment, rig, sprite_sheet, export):
         g.add_node(fn.__name__, fn)
     g.add_edge(START, "source")
     g.add_conditional_edges("source", needs_cut, {"cut_background": "cut_background", "crop_resize": "crop_resize"})
     g.add_conditional_edges("segment", needs_retry, {"pose": "pose", "rig": "rig"})
-    for a, b in (("cut_background", "crop_resize"), ("crop_resize", "pose"), ("pose", "segment"),
+    for a, b in (("cut_background", "crop_resize"), ("crop_resize", "puppets"), ("puppets", "pose"), ("pose", "segment"),
                  ("rig", "sprite_sheet"), ("sprite_sheet", "export"), ("export", END)):
         g.add_edge(a, b)
     return g.compile()
