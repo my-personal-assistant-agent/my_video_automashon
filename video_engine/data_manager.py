@@ -11,7 +11,7 @@ from tools.net import safe
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 CACHE = os.path.join(BASE, "hf_cache")
-PATTERNS = ["data/*", "records/*.json", "reports/*.json", "knowledge/*", "human/*", "skill/*", "natok/*"]
+PATTERNS = ["data/*", "records/*.json", "reports/*.json", "knowledge/*", "human/*", "skills/*", "natok/*"]
 _dirty, _pull_failed = set(), False
 
 def path(name):

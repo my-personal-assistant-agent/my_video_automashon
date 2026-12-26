@@ -10,7 +10,10 @@ import design, judge, compliance, agent, natok, assets
 import job as p
 from tools import audio_tools as voice
 import asset_processing, video_shuter, video_render
-import data_manager, researcher, analyst, writer
+import data_manager, researcher, analyst, writer, scene_planner, provenance
+from learning import skills
+from qa import render_checks
+from job import duration
 from tools import hf_tools as store
 from learning import knowledge
 from learning import human
@@ -102,10 +105,21 @@ def render(s):
         path = os.path.join(p.JOB, name)
         if os.path.exists(path):
             os.remove(path)
+    if "objects" not in s["plan"]:                         # কে কী করবে: একবারই
+        s["plan"] = scene_planner.plan_actions(s["plan"])
     auds, _ = voice.synth_all(s["plan"], p.JOB)
     plan, manifest = asset_processing.run(s["plan"], p.JOB)                  # ছবি জোগাড় ও প্রক্রিয়া
     clips = video_shuter.run(plan, manifest, auds, p.JOB, s["seed"])         # PixiJS দৃশ্য
     final = video_render.run(plan, clips, auds, p.JOB)                       # অডিও + ভিডিও → mp4
+    qa = render_checks.report(final, [video_render.clip_info(c).get("qa") for c in clips],
+                              sum(duration(c) for c in clips),
+                              os.path.join(p.JOB, "qa_report.json"))
+    if qa["status"] != "pass":
+        raise RuntimeError(f"ভিডিও QA ব্যর্থ: {qa['issues'][:4]}")
+    cut = plan.get("cutout") or {}
+    bad = provenance.unknown([e["path"] for part in ("chars", "bgs", "props") for e in cut.get(part, {}).values() if e.get("path")])
+    if bad:
+        raise RuntimeError(f"লাইসেন্স অজানা ছবি, প্রকাশ বন্ধ: {bad}")
     keep = os.path.join(p.JOB, f"v{s['attempt']}.mp4")
     shutil.copy(final, keep)
     return {"video": keep, "spans": judge.scene_times(clips), "plan": plan}
@@ -299,6 +313,7 @@ def research():
 
 def main():
     failed = False
+    skills.seed()                                          # skills/ HF-এ (যা নেই)
     data_manager.pull()                                    # শুরুতে সব ডেটা
     try:
         if E("MODE") in ("research", "analyze"):

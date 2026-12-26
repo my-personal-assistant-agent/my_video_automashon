@@ -2,12 +2,14 @@
 
 direct (_llm: প্রতি দৃশ্যের ভঙ্গি/ইফেক্ট) → timeline → shoot (Chromium + PixiJS → ffmpeg) → verify ─(বাদ পড়লে আবার)→ shoot
 """
-import os, json, math, base64, hashlib, subprocess
+import os, json, math, time, base64, hashlib, subprocess
 from typing import TypedDict
 import numpy as np
 import requests
 from llm import _llm
 from job import duration
+from timeline import timeline_validator as tv
+from qa import animation_checks
 
 E = os.environ.get
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -86,6 +88,40 @@ def direct(s):
             print("পরিচালনার পরামর্শ পাওয়া যায়নি, সাধারণ মান:", type(e).__name__)
     return {"notes": [saved.get(k, {"gesture": "none", "effect": "none"}) for k in keys]}
 
+ANGLE_K = {"wide": .8, "medium": 1.0, "close": 1.25}
+MODULES = ("world/world_coordinates.js", "world/collision.js", "world/path_planner.js", "world/depth_sort.js",
+           "interaction/object_state.js", "interaction/object_art.js", "animation/rig_adapter.js", "animation/character_controller.js",
+           "camera/camera_controller.js", "timeline/timeline_runner.js", "stage.js")
+PAGE = '<!doctype html><meta charset="utf-8"><body style="margin:0"><script src="/pixi.js"></script>' + "".join(f'<script src="/{m}"></script>' for m in MODULES)
+
+def add_timeline(plan, sc, spec, world):
+    """action থাকলে (বা একই জায়গায় আগের বস্তু থাকলে) spec-এ timeline বসায়; কথা শুরুর আগের সময় = lead"""
+    loc = tv.location(sc)
+    objects = [{k: v for k, v in o.items() if k != "location" and v is not None} for o in plan.get("objects") or []
+               if " ".join(str(o.get("location", "")).lower().split())[:120] == loc]
+    actions = sc.get("actions") or []
+    if not actions and not objects:
+        return
+    from PIL import Image
+    with Image.open(spec["bg"]) as im:
+        bg = {"w": im.width, "h": im.height, "ground": spec["ground"], "person": spec["person"]}
+    ids = [a["id"] for a in spec["actors"]]
+    old = world.get(loc)
+    if old:                                                    # নতুন চরিত্র আগের অবস্থা পায় না
+        old = {**old, "actors": {k: v for k, v in old["actors"].items() if k in ids}}
+    speech = len(spec["env"]) / ANIM_FPS
+    res = tv.build(actions, objects, [{"id": a["id"], "x": a["x"], "tall": a["tall"]} for a in spec["actors"]],
+                   sc.get("speaker"), speech, bg, ANGLE_K[spec["angle"]], old)
+    if res["errors"]:
+        print("দৃশ্যের action বাদ (যাচাইয়ে ভুল):", res["errors"][:3])
+        return
+    world[loc] = res["state"]
+    lead = int(round(res["lead"] * ANIM_FPS)) / ANIM_FPS
+    spec.update(timeline=res["timeline"], lead=lead, env=[0.0] * int(round(lead * ANIM_FPS)) + spec["env"], speech=lead + speech,
+                frames=int(round(max(res["duration"] + float(sc.get("pause_after", .35)) + .2, lead + speech + .2) * FPS)))
+    for a in spec["actors"]:
+        a["enter"] = False                                     # হাঁটা এখন timeline থেকে
+
 def scene_spec(s, i):
     plan, man, sc = s["plan"], s["manifest"], s["plan"]["scenes"][i]
     env = envelope(s["auds"][i])
@@ -105,7 +141,7 @@ def scene_spec(s, i):
         x = {"left": .25, "center": .5, "right": .75}.get((sc.get("positions") or {}).get(cid), slots[j])
         right = x < .5 or (x == .5 and j % 2 == 0)
         voice = next((c.get("voice") for c in plan["characters"] if c["id"] == cid), "male")
-        actors.append({"sheet": man["chars"][cid]["sheet"], "rig": rig, "x": x, "speaking": speaking, "emotion": mine,
+        actors.append({"id": cid, "sheet": man["chars"][cid]["sheet"], "rig": rig, "x": x, "speaking": speaking, "emotion": mine,
                        "enter": cid not in prev, "flip": rig["facing"] in ("left", "right") and (rig["facing"] == "left") == right,
                        "tall": CHAR_H.get(voice, 1.0), "phase": (j * 1.7 + len(cid)) % 6.28})
     props = []
@@ -123,11 +159,18 @@ def scene_spec(s, i):
             "transition": sc.get("transition", "cut"), "seed": s["seed"] + i, **s["notes"][i]}
 
 def timeline(s):
-    return {"specs": [scene_spec(s, i) for i in range(len(s["plan"]["scenes"]))], "tries": 0}
+    specs, world = [], {}
+    for i, sc in enumerate(s["plan"]["scenes"]):
+        spec = scene_spec(s, i)
+        add_timeline(s["plan"], sc, spec, world)
+        specs.append(spec)
+    return {"specs": specs, "tries": 0}
 
 def _clip_path(s, spec):
-    with open(os.path.join(BASE, "stage.js"), "rb") as f:
-        code = f.read()
+    code = b""
+    for m in MODULES:
+        with open(os.path.join(BASE, m), "rb") as f:
+            code += f.read()
     sig = hashlib.md5(json.dumps(spec, sort_keys=True, ensure_ascii=False).encode() + code).hexdigest()[:12]
     return os.path.join(s["job"], f"shot_{sig}.mp4")
 
@@ -156,9 +199,8 @@ def shoot(s):
         def serve(route):
             u = route.request.url[len(ORIGIN):]
             if u == "":
-                return route.fulfill(content_type="text/html", body='<!doctype html><meta charset="utf-8"><body style="margin:0">'
-                                     '<script src="/pixi.js"></script><script src="/stage.js"></script>')
-            path = {"pixi.js": lib, "stage.js": os.path.join(BASE, "stage.js"), "font.ttf": font}.get(u) or files.get(u[2:])
+                return route.fulfill(content_type="text/html", body=PAGE)
+            path = {"pixi.js": lib, "font.ttf": font, **{m: os.path.join(BASE, m) for m in MODULES}}.get(u) or files.get(u[2:])
             if path and os.path.exists(path):
                 kind = {".js": "text/javascript", ".json": "application/json", ".png": "image/png", ".jpg": "image/jpeg"}
                 return route.fulfill(path=path, content_type=kind.get(os.path.splitext(path)[1], "application/octet-stream"))
@@ -167,7 +209,11 @@ def shoot(s):
         with sync_playwright() as p:
             browser = p.chromium.launch(args=["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"])
             try:
+                budget, began = float(E("RENDER_BUDGET_MIN") or 80) * 60, time.time()
                 for spec, out in todo:
+                    if time.time() - began > budget:           # যা হয়েছে থাকে; পরের রানে বাকিটা
+                        raise RuntimeError("রেন্ডারের সময়-সীমা শেষ")
+                    started = time.time()
                     page = browser.new_page(viewport={"width": W, "height": H})
                     errors = []
                     page.on("pageerror", lambda e: errors.append(str(e)))
@@ -176,6 +222,21 @@ def shoot(s):
                     try:
                         page.goto(ORIGIN)
                         page.evaluate("spec => window.stage.load(spec)", _with_urls(spec, files))
+                        qa = None
+                        if spec.get("timeline"):               # আঁকার আগে মাপ; গুরুতর সমস্যা হলে শুধু এই দৃশ্য সরল করে
+                            qa = animation_checks.check([page.evaluate("k => window.stage.probe(k)", k)
+                                                         for k in animation_checks.sample_frames(spec["frames"])])
+                            if animation_checks.serious(qa):
+                                print("অ্যানিমেশন QA ব্যর্থ, action ছাড়া:", qa["issues"][:3])
+                                qa["retried"] = True
+                                page.close()
+                                page = browser.new_page(viewport={"width": W, "height": H})
+                                page.route(ORIGIN + "**", serve)
+                                page.goto(ORIGIN)
+                                page.evaluate("spec => window.stage.load(spec)",
+                                              _with_urls({k: v for k, v in spec.items() if k != "timeline"}, files))
+                        with open(out + ".json", "w", encoding="utf-8") as f:
+                            json.dump({"lead": spec.get("lead", 0), "qa": qa}, f, ensure_ascii=False)
                         ff = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "image2pipe", "-framerate", str(FPS), "-i", "-",
                                                "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p", "-r", str(FPS),
                                                "-f", "mp4", out + ".part"], stdin=subprocess.PIPE)
@@ -185,6 +246,7 @@ def shoot(s):
                         ff.stdin.close()
                         if ff.wait() == 0:
                             os.replace(out + ".part", out)
+                            print(f"দৃশ্য {os.path.basename(out)}: {spec['frames']} ফ্রেম, {time.time() - started:.0f}s")
                     except Exception as e:
                         print("দৃশ্য শ্যুট ব্যর্থ:", type(e).__name__, str(e)[:200], errors[:2])
                         if ff:

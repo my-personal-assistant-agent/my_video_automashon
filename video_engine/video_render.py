@@ -148,12 +148,21 @@ def _concat(files, out):
 class S(TypedDict, total=False):
     plan: dict; clips: list; auds: list; job: str; voice: str; video: str; final: str
 
+def clip_info(clip):
+    try:
+        with open(clip + ".json", encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
 def voice_track(s):
     """প্রতি দৃশ্যের কণ্ঠকে ঠিক সেই ক্লিপের দৈর্ঘ্যে (নীরবতা জুড়ে) এনে জোড়া"""
     parts = []
     for i, (aud, clip) in enumerate(zip(s["auds"], s["clips"], strict=True)):
         out = os.path.join(s["job"], f"voice_{i}.wav")
-        _ff("-i", aud, "-af", "apad", "-t", f"{duration(clip):.4f}", "-ar", "48000", "-ac", "2", out)
+        lead = clip_info(clip).get("lead") or 0                # চরিত্র আগে কাজ করে, তারপর কথা
+        af = f"adelay={int(lead * 1000)}:all=1,apad" if lead else "apad"
+        _ff("-i", aud, "-af", af, "-t", f"{duration(clip):.4f}", "-ar", "48000", "-ac", "2", out)
         parts.append(out)
     out = os.path.join(s["job"], "voice_all.wav")
     _concat(parts, out)

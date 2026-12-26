@@ -5,7 +5,7 @@
   const GROUND = { wide: .78, medium: .82, close: .9 }, PUSH = { wide: 0, medium: .12, close: .3 };
   const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
   const ease = x => .5 - .5 * Math.cos(Math.PI * clamp(x, 0, 1));
-  let app, S, world, bg, actors = [], props = [], fx, fxItems = [], caption, veil;
+  let app, S, world, bg, actors = [], props = [], fx, fxItems = [], caption, veil, TL = null, objects = [], performanceTime = 0, camNow = [0, 0, 0];
 
   const rand = seed => () => (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296;
 
@@ -49,6 +49,15 @@
       node.tint = S.tint;
       layer.addChild(node);
       props.push({ ...p, node, h: tex.height });
+    }
+    if (S.timeline) {
+      TL = V22.timeline(S.timeline);
+      for (const o of S.timeline.objects) {
+        const def = S.timeline.types[o.type], art = V22.art(o.type, def.size);
+        art.back.tint = S.tint;
+        layer.addChild(art.back);
+        objects.push({ ...o, def, art });
+      }
     }
     for (const a of S.actors) {
       const tex = await sheet(a.sheet), R = a.rig;
@@ -183,8 +192,110 @@
     return out;
   }
 
+  // ---------------- v22: world, বস্তু ও ক্যামেরা ----------------
+  function focusOf(target, t) {
+    const a = S.timeline.actors.find(x => x.id === target);
+    if (a) return TL.actor(a.id, t);
+    const o = S.timeline.objects.find(x => x.id === target);
+    return o ? TL.object(o, t) : { u: .5, v: S.ground };
+  }
+  function stageCamera(t) {
+    const cam = V22.camera(S.timeline.camera, t, S.timeline.presets, focusOf,
+      { fit: W / bg.texture.width * Math.max(1, H / (bg.texture.height * W / bg.texture.width)), tex: bg.texture, ground: S.ground, person: S.person });
+    bg.scale.set(cam.scale);
+    bg.position.set(cam.tx, cam.ty);
+    return cam;
+  }
+  // বস্তুর বিন্দু → পর্দার স্থানাঙ্ক (টেবিলের ওপরের জিনিস lift পরিমাণ ওপরে)
+  function pointOn(o, name, t, tx, ty, person) {
+    const st = TL.object(o, t), unit = person * V22.world.depthScale(st.v, S.ground), p = o.def.points[name] || [0, -o.def.size[1] / 2];
+    return [tx + st.u * bg.width + p[0] * (name === "top" ? o.side || 1 : 1) * unit, ty + st.v * bg.height + (p[1] - st.lift) * unit];
+  }
+  function pose(a, st, angles, s, x, y) {
+    const R = a.rig, N = a.nodes, sit = st.sit;
+    const flip = a.rig.facing !== "front" && st.facing ? (R.facing === "left") === (st.facing === "right") : a.flip;
+    a.root.scale.set(flip ? -s : s, s);
+    // বসা: শরীর আসনে নামে, সামনে থেকে উরু খাটো দেখায়
+    let drop = 0;
+    const thigh = V22.rig.at(R, "thigh_l"), shin = V22.rig.at(R, "shin_l");
+    const k = 1 - (1 - S.timeline.poses.sit.thigh_scale) * sit;
+    if (thigh && shin) drop = shin[1] * (1 - k) * s;
+    else if (R.skirt) drop = R.height * .12 * sit * s;
+    a.root.y = y + drop;
+    for (const d of ["l", "r"]) {
+      if (N["thigh_" + d]) N["thigh_" + d].scale.y = k;
+      if (N["shin_" + d]) N["shin_" + d].scale.y = 1 / k;
+    }
+    if (N.skirt) N.skirt.scale.y = 1 - .3 * sit;
+    N.torso.y = R.parts.find(p => p.name === "torso").at[1];
+    if (!R.limbs) return;
+    const blend = (name, v, w) => { angles[name] = (angles[name] || 0) * (1 - w) + v * w; };
+    if (st.hold && V22.rig.has(R, st.hold.arm)) {
+      const out = st.hold.arm === "l" ? 1 : -1;
+      blend("uarm_" + st.hold.arm, out * S.timeline.poses.hold.uarm, 1);
+      blend("farm_" + st.hold.arm, out * S.timeline.poses.hold.farm, 1);
+    }
+    if (st.gesture && V22.rig.has(R, st.gesture.arm)) {
+      const out = st.gesture.arm === "l" ? 1 : -1, g = st.gesture;
+      blend("uarm_" + g.arm, out * g.pose.uarm, g.w);
+      blend("farm_" + g.arm, out * (g.pose.farm + (g.wave ? .45 * Math.sin(performanceTime * 11) : 0)), g.w);
+    }
+    if (st.reach && V22.rig.has(R, st.reach.arm)) {
+      const o = objects.find(q => q.id === st.reach.object), d = st.reach.arm;
+      if (!o) return;
+      const p = pointOn(o, st.reach.point, performanceTime, ...camNow);
+      const local = [(p[0] - a.root.x) / (flip ? -s : s) + st.reach.shake * 8, (p[1] - a.root.y) / s];
+      const ik = V22.rig.reach(R, d, local);
+      blend("uarm_" + d, ik.uarm, st.reach.w);
+      blend("farm_" + d, ik.farm, st.reach.w);
+      blend("hand_" + d, 0, st.reach.w);
+      a.reach = { target: p, w: st.reach.w, arm: d };
+    }
+  }
+  function drawObjects(t, tx, ty, person) {
+    for (const o of objects) {
+      const st = TL.object(o, t), def = o.def;
+      let x = tx + st.u * bg.width, y = ty + st.v * bg.height, unit = person * V22.world.depthScale(st.v, S.ground), lift = st.lift;
+      let z = V22.depth(st.v, def.pickable ? 3 : o.type === "chair" ? -2 : 0);
+      const holder = st.holder && actors.find(a => a.id === st.holder);
+      if (holder && V22.rig.has(holder.rig, st.arm)) {
+        const ang = {};
+        for (const n of ["uarm_", "farm_"]) ang[n + st.arm] = holder.nodes[n + st.arm].rotation;
+        const w = V22.rig.wrist(holder.rig, st.arm, ang), r = holder.root;
+        x = r.x + w[0] * r.scale.x; y = r.y + w[1] * r.scale.y + def.size[1] * unit * .5; lift = 0;
+        z = r.zIndex + 2;
+      }
+      o.art.back.position.set(x, y - lift * unit);
+      o.art.back.scale.set(unit / 1000);
+      o.art.back.zIndex = z;
+      o.art.back.visible = !(holder && holder.root.alpha < .5);
+      if (o.art.leaf) o.art.leaf.scale.x = 1 - .82 * st.open;          // কবজায় ঘোরা (পার্শ্বদৃশ্যের সংকোচন)
+    }
+  }
+
+  // QA-র জন্য: শেষ আঁকা ফ্রেমের মাপ (ছবি নয়, সংখ্যা)
+  function probe(k) {
+    frame(k);
+    const t = k / FPS;
+    return { t, actors: actors.map(a => {
+      const st = a.state, sc = a.screen;
+      if (!st) return { id: a.id, x: a.root.x, y: a.root.y, visible: true };
+      let hand_err = null;
+      if (a.reach && st.reach && st.reach.w > .99 && !st.reach.shake) {
+        const d = a.reach.arm, ang = {};
+        for (const n of ["uarm_", "farm_"]) ang[n + d] = a.nodes[n + d].rotation;
+        const w = V22.rig.wrist(a.rig, d, ang), r = a.root;
+        hand_err = Math.hypot(r.x + w[0] * r.scale.x - a.reach.target[0], r.y + w[1] * r.scale.y - a.reach.target[1]) / sc.h;
+      }
+      return { id: a.id, u: st.u, v: st.v, x: a.root.x, y: a.root.y, h: sc.h, action: st.action, alpha: st.alpha, speaking: a.speaking && st.speaking,
+               foot_gap: (a.root.y - sc.base_y) / sc.h, walk: st.walk, sit: st.sit, hand_err,
+               blocked: st.walk > .5 && V22.collision.blocked(st.u, st.v, TL.obstacles) };
+    }) };
+  }
+
   function frame(k) {
     const total = S.frames / FPS, t = k / FPS, tq = Math.floor(t * ANIM) / ANIM, e = ease(t / total);
+    performanceTime = t;
     const amp = tq < S.speech - .25 ? S.env[Math.min(Math.floor(tq * ANIM), S.env.length - 1)] : 0;
 
     // ক্যামেরা
@@ -204,8 +315,11 @@
     }
     bg.scale.set(scale);
     bg.position.set(tx, ty);
-    const gy = ty + S.ground * bh, person = S.person * bh * ANGLE_K[S.angle];
+    let gy = ty + S.ground * bh, person = S.person * bh * ANGLE_K[S.angle];
+    if (TL) ({ tx, ty } = stageCamera(t));
+    if (TL) { gy = ty + S.ground * bg.height; person = S.person * bg.height * ANGLE_K[S.angle]; }
 
+    camNow = [tx, ty, person];
     for (const p of props) {
       p.node.scale.set(p.scale * person / p.h);
       p.node.position.set(tx + p.u * bw, gy - 4);
@@ -213,9 +327,13 @@
     }
 
     for (const a of actors) {
-      const hpx = person * COUNT_K[actors.length] * a.tall, s = hpx / a.rig.height, say = a.speaking ? amp : 0;
+      const st = TL && TL.actor(a.id, t);
+      const speaking = st ? (a.speaking && st.speaking) : a.speaking;
+      const depth = st ? V22.world.depthScale(st.v, S.ground) : 1;
+      const hpx = person * COUNT_K[actors.length] * a.tall * depth, s = hpx / a.rig.height, say = speaking ? amp : 0;
       let x = a.x * W, walk = 0, hop = 0, dx = 0, tilt_ = Math.sin(tq * 1.3 + a.phase) * .02, squash = 1 + .012 * Math.sin(tq * 5.6 + a.phase);
-      if (a.enter && tq < .5) {
+      if (st) { x = tx + st.u * bg.width; walk = st.walk; }
+      if (!st && a.enter && tq < .5) {
         const f = ease(tq / .5);
         x += (1 - f) * (a.x < .5 ? -1 : 1) * W * .75;
         walk = 1 - f * .2;
@@ -234,13 +352,16 @@
         if (g === "lean") rock += .06 * ease(tq / .6) * (a.x < .5 ? 1 : -1);
         if (g === "bounce") squash *= 1 + .03 * Math.sin(tq * 12);
       }
-      const y = gy - hop - Math.abs(Math.sin(tq * 9)) * .03 * walk * hpx;
+      const base_y = st ? ty + st.v * bg.height : gy;
+      const y = base_y - hop - Math.abs(Math.sin(tq * 9)) * .03 * walk * hpx;
       a.root.position.set(x + dx, y);
       a.root.scale.set(a.flip ? -s : s, s);
       a.root.rotation = rock;
       a.root.zIndex = gy + 1;
       const N = a.nodes;
-      for (const [name, angle] of Object.entries(a.rig.limbs ? limbs(a, tq, say, walk) : {})) if (N[name]) N[name].rotation = angle;
+      const angles = a.rig.limbs ? limbs(st ? { ...a, speaking } : a, tq, say, walk) : {};
+      if (st) pose(a, st, angles, s, x, y);
+      for (const [name, angle] of Object.entries(angles)) if (N[name]) N[name].rotation = angle;
       N.torso.scale.set(1, squash);
       N.head.rotation = tilt_;
       const base = a.rig.parts.find(p => p.name === "head").at;
@@ -252,18 +373,25 @@
       }
       const blink = (tq + a.phase) % 3.1 < .12;
       for (const lid of a.lids) lid.visible = blink;
-      a.shadow.position.set(x, gy);
+      a.shadow.position.set(x, base_y);
       a.shadow.scale.set(a.rig.width * s * .42, a.rig.width * s * .07);
       a.shadow.zIndex = gy - 1;
+      if (st) {
+        const z = V22.depth(st.inside ? S.ground - .05 : st.v, 5);
+        a.root.zIndex = z; a.shadow.zIndex = z - 1;
+        a.root.alpha = a.shadow.alpha = st.alpha;
+        a.state = st; a.screen = { x: a.root.x, y: a.root.y, s, h: hpx, base_y };
+      }
     }
+    if (TL) drawObjects(t, tx, ty, person);
 
     moveEffect(t);
-    caption.alpha = clamp((t - .1) / .2, 0, 1);
+    caption.alpha = clamp((t - (S.lead || 0) - .1) / .2, 0, 1);
     veil.alpha = S.transition === "flash" ? clamp(1 - t / .12, 0, 1) : S.transition === "fade" ? clamp(1 - t / .3, 0, 1) : 0;
     world.filters = S.transition === "blur" && t < .2 ? [new PIXI.BlurFilter({ strength: 14 })] : null;
     app.render();
     return app.canvas.toDataURL("image/jpeg", .92);
   }
 
-  window.stage = { load, frame };
+  window.stage = { load, frame, probe };
 })();

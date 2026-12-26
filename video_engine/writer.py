@@ -6,6 +6,7 @@ outline (গল্প + চরিত্র) → dialogue (দৃশ্য ও �
 import json, time, datetime
 from typing import TypedDict
 import agent, assets, calendar_info, data_manager as dm
+from learning import skills
 from llm import _grok, grok_keys, estimate_tokens
 from tools.net import safe
 
@@ -58,7 +59,7 @@ def dialogue(s):
         "pause_after (0-1.2), shot [visible character ids], background: {prompt (English, the empty place)}, visual (English), "
         "angle: wide|medium|close (first is wide), camera: " + "|".join(agent.CAMERAS) + ", transition: " + "|".join(agent.TRANSITIONS) + ", "
         "emphasis [1 word copied from narration_bn]}]}. Use at least 3 places unless the story needs one room; keep the background "
-        "prompt identical while the place does not change." + fix + "\nStory: " + trim(o, 2200))
+        "prompt identical while the place does not change.\nSKILLS:\n" + skills.read(("bengali_voice_direction", "character_acting"), 900) + fix + "\nStory: " + trim(o, 2200))
     return {"plan": {**{k: o.get(k) for k in ("title", "description", "hashtags", "mood", "style_bible", "characters")},
                      "narrator": "female", "scenes": out.get("scenes") or []}, "tries": s["tries"] + 1}
 
