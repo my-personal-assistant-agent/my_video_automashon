@@ -1,0 +1,140 @@
+{
+ "door": {
+  "size": [
+   0.56,
+   1.14
+  ],
+  "states": [
+   "closed",
+   "open"
+  ],
+  "default": "closed",
+  "depth": -0.035,
+  "footprint": [
+   0,
+   0
+  ],
+  "points": {
+   "handle": [
+    0.17,
+    -0.5
+   ],
+   "center": [
+    0,
+    -0.5
+   ]
+  },
+  "stand": [
+   0.42,
+   0.022
+  ]
+ },
+ "chair": {
+  "size": [
+   0.34,
+   0.62
+  ],
+  "states": [
+   "empty",
+   "occupied"
+  ],
+  "default": "empty",
+  "depth": -0.012,
+  "footprint": [
+   0.34,
+   0.012
+  ],
+  "points": {
+   "seat": [
+    0,
+    -0.27
+   ]
+  },
+  "stand": [
+   0,
+   0.02
+  ]
+ },
+ "table": {
+  "size": [
+   0.6,
+   0.42
+  ],
+  "states": [
+   "idle"
+  ],
+  "default": "idle",
+  "depth": 0,
+  "footprint": [
+   0.6,
+   0.012
+  ],
+  "points": {
+   "top": [
+    0.2,
+    -0.42
+   ]
+  },
+  "stand": [
+   0.46,
+   0
+  ]
+ },
+ "cup": {
+  "size": [
+   0.07,
+   0.08
+  ],
+  "states": [
+   "on_table",
+   "held",
+   "placed"
+  ],
+  "default": "on_table",
+  "pickable": true,
+  "points": {
+   "grip": [
+    0,
+    -0.04
+   ]
+  }
+ },
+ "book": {
+  "size": [
+   0.13,
+   0.04
+  ],
+  "states": [
+   "on_table",
+   "held",
+   "placed"
+  ],
+  "default": "on_table",
+  "pickable": true,
+  "points": {
+   "grip": [
+    0,
+    -0.02
+   ]
+  }
+ },
+ "phone": {
+  "size": [
+   0.05,
+   0.1
+  ],
+  "states": [
+   "on_table",
+   "held",
+   "placed"
+  ],
+  "default": "on_table",
+  "pickable": true,
+  "points": {
+   "grip": [
+    0,
+    -0.05
+   ]
+  }
+ }
+}

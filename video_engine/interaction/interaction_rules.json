@@ -1,0 +1,87 @@
+{
+ "open_door": {
+  "types": [
+   "door"
+  ],
+  "requires": "closed",
+  "result": "open"
+ },
+ "close_door": {
+  "types": [
+   "door"
+  ],
+  "requires": "open",
+  "result": "closed"
+ },
+ "knock": {
+  "types": [
+   "door"
+  ],
+  "requires": "closed"
+ },
+ "enter_room": {
+  "types": [
+   "door"
+  ],
+  "requires": "open"
+ },
+ "exit_room": {
+  "types": [
+   "door"
+  ],
+  "requires": "open",
+  "actor": "hidden"
+ },
+ "sit_down": {
+  "types": [
+   "chair"
+  ],
+  "requires": "empty",
+  "result": "occupied",
+  "actor": "standing"
+ },
+ "stand_up": {
+  "types": [
+   "chair"
+  ],
+  "requires": "occupied",
+  "result": "empty",
+  "actor": "sitting"
+ },
+ "pick_up": {
+  "types": [
+   "cup",
+   "book",
+   "phone"
+  ],
+  "requires": [
+   "on_table",
+   "placed"
+  ],
+  "result": "held",
+  "actor": "empty_hand"
+ },
+ "put_down": {
+  "types": [
+   "table"
+  ],
+  "actor": "holding"
+ },
+ "reach": {
+  "types": [
+   "door",
+   "chair",
+   "table",
+   "cup",
+   "book",
+   "phone"
+  ]
+ },
+ "walk_to": {
+  "types": [
+   "door",
+   "chair",
+   "table"
+  ]
+ }
+}
