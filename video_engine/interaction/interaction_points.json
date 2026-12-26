@@ -39,7 +39,7 @@
    "occupied"
   ],
   "default": "empty",
-  "depth": -0.012,
+  "depth": -0.028,
   "footprint": [
    0.34,
    0.012
@@ -136,5 +136,30 @@
     -0.05
    ]
   }
+ },
+ "plant": {
+  "size": [
+   0.34,
+   0.5
+  ],
+  "states": [
+   "idle"
+  ],
+  "default": "idle",
+  "depth": 0.042,
+  "footprint": [
+   0,
+   0
+  ],
+  "points": {
+   "top": [
+    0,
+    -0.45
+   ]
+  },
+  "stand": [
+   0.3,
+   0
+  ]
  }
 }

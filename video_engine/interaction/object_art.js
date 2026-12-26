@@ -3,17 +3,48 @@
 ((root) => {
   const V = root.V22 = root.V22 || {};
   const G = () => new PIXI.Graphics(), edge = { width: 8, color: 0x2a1a14 };
+  // দরজার পাল্লার জ্যামিতি: open 0..1 → ০..১০০°; মুক্ত কিনার ভেতরে গেলে ছোট দেখায়
+  V.doorLeaf = (w, h, open) => {
+    const angle = open * Math.PI * 100 / 180, z = w * Math.sin(angle), k = 1600 / (1600 + z), eye = -700;
+    return { angle, hinge: -w / 2, free: -w / 2 + w * Math.cos(angle) * k, freeTop: eye + (-h - eye) * k, freeBottom: eye * (1 - k) };
+  };
   V.art = (type, size) => {
     const w = size[0] * 1000, h = size[1] * 1000, back = new PIXI.Container(), front = new PIXI.Container();
     if (type === "door") {
-      back.addChild(G().rect(-w / 2, -h, w, h).fill(0x1d1410));                                   // ভেতরের অন্ধকার
-      back.addChild(G().rect(-w / 2 - 30, -h - 30, 30, h + 30).rect(w / 2, -h - 30, 30, h + 30).rect(-w / 2 - 30, -h - 30, w + 60, 30).fill(0x6b4428).stroke(edge));
-      const leaf = G().rect(0, -h, w, h).fill(0xa8683a).stroke(edge)
-        .rect(w * .14, -h * .9, w * .72, h * .34).rect(w * .14, -h * .48, w * .72, h * .34).stroke({ width: 7, color: 0x6b4428 })
-        .circle(w * (.5 + .17 / size[0]), -500, 22).fill(0xf0c24a).stroke(edge);
-      leaf.position.x = -w / 2;                                                                    // কবজা বাঁ পাশে
-      back.addChild(leaf);
-      return { back, front: null, leaf };
+      // মাঝের স্তর: দেয়াল (দরজার জায়গা ফাঁকা), ভেতরের ঘর, চৌকাঠ
+      const m = 210, top = h + 260;
+      back.addChild(G().rect(-w / 2, -h, w, h).fill(0x241914));
+      back.addChild(G().poly([-w / 2, 0, -w / 2 + 90, -110, w / 2 - 90, -110, w / 2, 0]).fill(0x4a3326));      // ভেতরের মেঝে
+      back.addChild(G().rect(-w / 2 - m, -top, m, top).rect(w / 2, -top, m, top).rect(-w / 2, -top, w, top - h).fill(0xc9a57c));
+      back.addChild(G().rect(-w / 2 - m - 25, -top - 40, w + 2 * m + 50, 55).fill(0x8d4f3a).stroke(edge));
+      back.addChild(G().rect(-w / 2 - 28, -h - 28, 28, h + 28).rect(w / 2, -h - 28, 28, h + 28).rect(-w / 2 - 28, -h - 28, w + 56, 28).fill(0x6b4428).stroke(edge));
+      const leaf = new PIXI.Container(), g = G();
+      leaf.addChild(g);
+      const update = open => {                       // কবজা বাঁ কিনারে; পাল্লা ভেতরের দিকে ঘোরে (পার্সপেক্টিভসহ)
+        const pts = V.doorLeaf(w, h, open);
+        const at = (fx, fy) => {                     // পাল্লার ভেতরের (fx, fy) → পর্দার বিন্দু
+          const tx = pts.hinge + (pts.free - pts.hinge) * fx, t = -h + (pts.freeTop + h) * fx, bt = pts.freeBottom * fx;
+          return [tx, t + (bt - t) * fy];
+        };
+        const quad = (x0, y0, x1, y1) => [...at(x0, y0), ...at(x1, y0), ...at(x1, y1), ...at(x0, y1)];
+        const shade = 1 - .35 * Math.sin(pts.angle);
+        const col = c => ((c >> 16) * shade) << 16 | (((c >> 8) & 255) * shade) << 8 | (c & 255) * shade;
+        g.clear().poly(quad(0, 0, 1, 1)).fill(col(0xa8683a)).stroke(edge)
+          .poly(quad(.14, .09, .86, .42)).poly(quad(.14, .52, .86, .88)).stroke({ width: 7, color: 0x6b4428 })
+          .circle(...at(.82, .55), 22 * (1 - .2 * Math.sin(pts.angle))).fill(0xf0c24a).stroke(edge);
+      };
+      update(0);
+      return { back, front: leaf, update };
+    }
+    if (type === "plant") {                          // সামনের স্তর (foreground)
+      back.addChild(G().poly([-w * .32, 0, w * .32, 0, w * .45, -h * .3, -w * .45, -h * .3]).fill(0xb65c3c).stroke(edge));
+      const leaves = G();
+      for (let i = 0; i < 9; i++) {
+        const a = -Math.PI / 2 + (i - 4) * .34, r = h * (.62 - Math.abs(i - 4) * .04);
+        leaves.ellipse(Math.cos(a) * r * .55, -h * .3 + Math.sin(a) * r * .75, w * .17, h * .17).fill(i % 2 ? 0x3f8a4a : 0x2f7040).stroke(edge);
+      }
+      back.addChild(leaves);
+      return { back, front };
     }
     if (type === "chair") {
       back.addChild(G().roundRect(-w / 2, -h, w, h - 270, 24).fill(0x8a5a32).stroke(edge));
