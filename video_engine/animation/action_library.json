@@ -1,0 +1,173 @@
+{
+ "idle": {
+  "duration": 1.0,
+  "min_duration": 0.6,
+  "start_pose": "stand",
+  "end_pose": "stand",
+  "root_motion": false,
+  "target": null,
+  "interruptible": true
+ },
+ "walk": {
+  "duration": 1.8,
+  "min_duration": 1.08,
+  "start_pose": "stand",
+  "end_pose": "stand",
+  "root_motion": true,
+  "target": "marker",
+  "interruptible": true
+ },
+ "walk_to": {
+  "duration": 1.8,
+  "min_duration": 1.08,
+  "start_pose": "stand",
+  "end_pose": "stand",
+  "root_motion": true,
+  "target": "object_or_marker",
+  "interruptible": true
+ },
+ "turn_left": {
+  "duration": 0.4,
+  "min_duration": 0.24,
+  "start_pose": "stand",
+  "end_pose": "stand",
+  "root_motion": false,
+  "target": null,
+  "interruptible": true
+ },
+ "turn_right": {
+  "duration": 0.4,
+  "min_duration": 0.24,
+  "start_pose": "stand",
+  "end_pose": "stand",
+  "root_motion": false,
+  "target": null,
+  "interruptible": true
+ },
+ "stop": {
+  "duration": 0.3,
+  "min_duration": 0.18,
+  "start_pose": "stand",
+  "end_pose": "stand",
+  "root_motion": false,
+  "target": null,
+  "interruptible": true
+ },
+ "sit_down": {
+  "duration": 1.0,
+  "min_duration": 0.6,
+  "start_pose": "stand",
+  "end_pose": "sit",
+  "root_motion": true,
+  "target": "chair",
+  "interruptible": false
+ },
+ "stand_up": {
+  "duration": 0.9,
+  "min_duration": 0.54,
+  "start_pose": "sit",
+  "end_pose": "stand",
+  "root_motion": true,
+  "target": "chair",
+  "interruptible": false
+ },
+ "wave": {
+  "duration": 1.4,
+  "min_duration": 0.84,
+  "start_pose": "stand",
+  "end_pose": "stand",
+  "root_motion": false,
+  "target": null,
+  "interruptible": true
+ },
+ "point": {
+  "duration": 1.2,
+  "min_duration": 0.72,
+  "start_pose": "stand",
+  "end_pose": "stand",
+  "root_motion": false,
+  "target": null,
+  "interruptible": true
+ },
+ "reach": {
+  "duration": 0.9,
+  "min_duration": 0.54,
+  "start_pose": "stand",
+  "end_pose": "stand",
+  "root_motion": false,
+  "target": "object",
+  "interruptible": true
+ },
+ "pick_up": {
+  "duration": 1.1,
+  "min_duration": 0.66,
+  "start_pose": "stand",
+  "end_pose": "stand",
+  "root_motion": false,
+  "target": "pickable",
+  "interruptible": false
+ },
+ "put_down": {
+  "duration": 1.1,
+  "min_duration": 0.66,
+  "start_pose": "stand",
+  "end_pose": "stand",
+  "root_motion": false,
+  "target": "table",
+  "interruptible": false
+ },
+ "knock": {
+  "duration": 1.2,
+  "min_duration": 0.72,
+  "start_pose": "stand",
+  "end_pose": "stand",
+  "root_motion": false,
+  "target": "door",
+  "interruptible": true
+ },
+ "open_door": {
+  "duration": 1.2,
+  "min_duration": 0.72,
+  "start_pose": "stand",
+  "end_pose": "stand",
+  "root_motion": false,
+  "target": "door",
+  "interruptible": false
+ },
+ "close_door": {
+  "duration": 1.1,
+  "min_duration": 0.66,
+  "start_pose": "stand",
+  "end_pose": "stand",
+  "root_motion": false,
+  "target": "door",
+  "interruptible": false
+ },
+ "enter_room": {
+  "duration": 1.4,
+  "min_duration": 0.84,
+  "start_pose": "stand",
+  "end_pose": "hidden",
+  "root_motion": true,
+  "target": "door",
+  "interruptible": false
+ },
+ "exit_room": {
+  "duration": 1.4,
+  "min_duration": 0.84,
+  "start_pose": "hidden",
+  "end_pose": "stand",
+  "root_motion": true,
+  "target": "door",
+  "interruptible": false
+ },
+ "speak": {
+  "duration": 2.0,
+  "min_duration": 1.2,
+  "start_pose": "stand",
+  "end_pose": "stand",
+  "root_motion": false,
+  "target": null,
+  "interruptible": true
+ }
+}
