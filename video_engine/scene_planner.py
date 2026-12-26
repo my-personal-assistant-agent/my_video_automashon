@@ -46,7 +46,11 @@ def plan_actions(plan):
     return plan
 
 def _objects(res):
-    return [o for o in res.get("objects") or [] if isinstance(o, dict) and o.get("type") in tv.TYPES and o.get("id")]
+    rows = [o for o in res.get("objects") or [] if isinstance(o, dict) and o.get("type") in tv.TYPES and o.get("id")]
+    by_place = {}
+    for o in rows:                                  # প্রতি জায়গা আলাদাভাবে ঠিক করা
+        by_place.setdefault(str(o.get("location", "")), []).append(o)
+    return [o for group in by_place.values() for o in tv.clean_objects(group)]
 
 def _actions(rows):
     return [{k: str(a[k]) for k in ("actor", "type", "target") if a.get(k)} for a in rows or [] if isinstance(a, dict)]
@@ -59,7 +63,8 @@ def repair(plan, i, problems):
         res = _llm(
             "This cartoon scene's blocking failed validation. Keep the same story intent and fix it; do not simply delete "
             f"the actions the story needs. Actions: {', '.join(tv.ACTIONS)}. Object types: {', '.join(tv.TYPES)}. "
-            "A closed door needs open_door before enter_room; pick_up needs a cup/book/phone that is on a table.\n"
+            "A closed door needs open_door before enter_room; pick_up needs a cup/book/phone that is on a table. "
+            "An object's place is exactly one of left, center, right (never a room name).\n"
             f"Line: {scene.get('narration_bn')}\nSpeaker: {scene.get('speaker')}\nVisible: {scene.get('shot')}\n"
             f"Actions: {json.dumps(scene.get('actions'), ensure_ascii=False)}\nObjects here: "
             f"{json.dumps([o for o in plan.get('objects') or [] if o.get('location') == loc], ensure_ascii=False)}\n"

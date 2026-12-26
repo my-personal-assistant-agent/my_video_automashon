@@ -2,7 +2,7 @@
 import os, json, random, datetime
 import calendar_info, assets
 from tools import hf_tools as store
-from learning import knowledge
+from learning import knowledge, strategy
 from tools import audio_tools as voice
 from llm import _llm
 
@@ -169,6 +169,7 @@ def make_plan(titles, report, extra=None):
                "owner_directives_and_variety_rules": extra or {}}
     draft = obj_json(
         "Write the full video plan for this brief, using the knowledge below as inspiration, not as a template. "
+        + strategy.guide((extra or {}).get("creative_strategy")) + " "
         "Hook within the first 2 seconds, say only what is needed, make the middle build, end where the feeling "
         "is strongest, and plan the voice emotion scene by scene. Original only; never copy any script, song or "
         f"poem.\nBrief: {json.dumps(brief, ensure_ascii=False)}\nKnowledge: {json.dumps(context, ensure_ascii=False)}\n"

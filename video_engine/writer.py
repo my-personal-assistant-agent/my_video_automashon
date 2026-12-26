@@ -6,7 +6,7 @@ outline (গল্প + চরিত্র) → dialogue (দৃশ্য ও �
 import json, time, datetime
 from typing import TypedDict
 import agent, assets, calendar_info, data_manager as dm
-from learning import skills
+from learning import skills, strategy, knowledge
 from llm import _grok, grok_keys, estimate_tokens
 from tools.net import safe
 
@@ -45,7 +45,9 @@ def outline(s):
         f"Date: {today}. Occasions: {trim(calendar_info.upcoming(today), 300)}\n"
         f"Existing character pictures: {trim(names, 500)}\n"
         f"Owner notes (follow them): {trim(s['extra'].get('owner_directives'), 600)}\n"
-        f"Audience analysis: {trim(dm.read('data/analysis/brief.json', {}), 1600)}\n"
+        f"Audience analysis: {trim(s['extra'].get('analyst_brief') or dm.read('data/analysis/brief.json', {}), 1200)}\n"
+        f"{strategy.guide(s['extra'].get('creative_strategy'))}\n"
+        f"Proven patterns: {trim(knowledge.playbook_for(s['extra'].get('creative_strategy') or {}), 600)}\n"
         f"Do not repeat these titles: {trim(s['titles'][-25:], 500)}")
     return {"outline": out, "tries": 0}
 
@@ -53,7 +55,8 @@ def dialogue(s):
     o = s["outline"]
     fix = f"\nYour previous answer was rejected: {s['problem']}. Fix it." if s.get("problem") else ""
     out = ask(
-        "Write the screenplay for this Bangla natok as 8 to 12 visual scenes, one spoken line each. The default voice mode is a "
+        "Write the screenplay for this Bangla natok as 8 to 12 visual scenes, one spoken line each. "
+        + strategy.guide(s["extra"].get("creative_strategy")) + " The hook (first line) is at most 10 words and no line repeats. The default voice mode is a "
         "single narrator: every scene MUST use speaker=\"narrator\" and the narration must connect the whole story naturally; "
         "characters should act silently through the visual field. Use short, vivid Bangla narration with a hook, rising action, "
         "clear cause-and-effect, a twist or emotional turn, and a satisfying final line. Return JSON: {scenes: [{speaker (always \"narrator\"), "
@@ -84,10 +87,13 @@ def check(s):
         for x in plan["scenes"]:
             x["speech_bn"] = x.get("speech_bn") or x["narration_bn"]
         plan = agent.validate(plan)
+        if s["tries"] < 2:                       # মানের যাচাই একবারই পুনর্লিখন চায়, ভিডিও আটকায় না
+            weak = strategy.script_problem([x["narration_bn"] for x in plan["scenes"]])
+            assert not weak, weak
     except (AssertionError, AttributeError, TypeError, KeyError) as e:
         return {"problem": str(e) or type(e).__name__}
     words = sum(len(x["narration_bn"].split()) for x in plan["scenes"])
-    plan["brief"] = {"topic": s["outline"].get("topic"), "content_mode": "skit", "occasion": "",
+    plan["brief"] = {"topic": s["outline"].get("topic"), "content_mode": (s["extra"].get("creative_strategy") or {}).get("content_mode") or "skit", "occasion": "",
                      "target_seconds": int(words / 2.4) + 4, "why_now": "বিশ্লেষকের নির্দেশনা থেকে"}
     plan["experiment"], plan["writer"] = "", "groq:gpt-oss-120b"
     return {"plan": plan, "problem": ""}

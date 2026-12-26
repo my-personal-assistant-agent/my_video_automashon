@@ -28,51 +28,111 @@ def _wait_slot():
             return
         time.sleep(_sent[0] + WINDOW - now)
 
-def _models(model):
-    """প্রধান মডেল, তারপর বিকল্প: 503 মডেল-জুড়ে ব্যস্ততা, তাই key বদলে লাভ নেই, মডেল বদলাতে হয়"""
-    out = [model] + [m.strip() for m in (E("GEMINI_FALLBACK_MODELS") or "").split(",") if m.strip()]
-    default = E("GEMINI_MODEL") or "gemini-3.5-flash-lite"
-    if default not in out:
-        out.append(default)
+def _listed(name):
+    return [m.strip() for m in (E(name) or "").split(",") if m.strip()]
+
+def _models(model, audio_out=False):
+    """প্রধান মডেল, তারপর বিকল্প। কণ্ঠ (AUDIO উত্তর) শুধু TTS মডেলই দিতে পারে, তাই সেখানে লেখার মডেল যোগ হয় না"""
+    if audio_out:
+        return list(dict.fromkeys([model] + _listed("GEMINI_TTS_FALLBACK_MODELS")))
+    out = [model] + _listed("GEMINI_FALLBACK_MODELS") + [E("GEMINI_MODEL") or "gemini-3.5-flash-lite"]
     if E("GEMINI_VISION_MODEL"):          # আলাদা বিকল্প না দিলেও দ্বিতীয় মডেল হিসেবে এটা চেষ্টা হবে
         out.append(E("GEMINI_VISION_MODEL"))
     return list(dict.fromkeys(out))
 
-def _llm_raw(model, body):
-    """কাঁচা Gemini কল (ভয়েস/বিশেষ অনুরোধের জন্য)। ব্যর্থ চেষ্টাও সীমার হিসাবে গোনা হয়; একটা কলে সর্বোচ্চ GEMINI_CALL_BUDGET সেকেন্ড (ডিফল্ট ৩০০)"""
-    keys = [k for k, in numbered("GEMINI_API_KEY")]
-    heavy = any("inline_data" in p or "file_data" in p for c in body.get("contents", []) for p in c.get("parts", []))
-    timeout = 100 if heavy else 60
+# ---------- রাউটারের স্মৃতি: কোন মডেল/key এখন বিশ্রামে (পুরো রান জুড়ে মনে থাকে) ----------
+_cool = {}                              # (model, key_index বা None) -> কখন আবার চেষ্টা করা যাবে
+_strikes = collections.Counter()        # model -> পরপর কতবার 5xx/timeout
+_dead_models, _dead_keys = set(), set()
+
+def _ready_at(m, i):
+    return max(_cool.get((m, None), 0), _cool.get((m, i), 0))
+
+def _rest(m, i, seconds):
+    _cool[(m, i)] = max(_cool.get((m, i), 0), time.time() + seconds)
+
+def _busy(m, i):
+    """503/timeout: প্রথমবার শুধু এই key একটু বিশ্রামে; আবার হলে পুরো মডেল, প্রতিবার দ্বিগুণ সময় (সর্বোচ্চ ১০ মিনিট)"""
+    _strikes[m] += 1
+    if _strikes[m] == 1:
+        _rest(m, i, 20)
+    else:
+        _rest(m, None, min(60 * 2 ** (_strikes[m] - 2), 600))
+
+def _quota_wait(r):
+    """429-এর উত্তরে Google বলে দেয় কতক্ষণ পরে আসতে হবে; দৈনিক কোটা শেষ হলে অনেকক্ষণ বাদ"""
+    try:
+        details = r.json()["error"].get("details", [])
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return 60
+    if any("PerDay" in str(v.get("quotaId", "")) for d in details for v in d.get("violations", [])):
+        return 6 * 3600
+    for d in details:
+        try:
+            return max(float(str(d["retryDelay"]).rstrip("s")), 1) + 1
+        except (KeyError, ValueError):
+            pass
+    return 60
+
+def _llm_raw(model, body, max_wait=None):
+    """কাঁচা Gemini কল (ভয়েস/বিশেষ অনুরোধের জন্য)। ব্যর্থ চেষ্টাও সীমার হিসাবে গোনা হয়; একটা কলে সর্বোচ্চ
+    GEMINI_CALL_BUDGET সেকেন্ড (ডিফল্ট ৩০০)। max_wait: সবাই বিশ্রামে থাকলে এর বেশি অপেক্ষা না করে ব্যর্থ (বিকল্প থাকলে)"""
+    keys = [k for k, in numbered("GEMINI_API_KEY")][:3]
+    parts = [p for c in body.get("contents", []) for p in c.get("parts", [])]
+    timeout = 100 if any("inline_data" in p or "file_data" in p for p in parts) else 60
+    audio_out = "AUDIO" in (body.get("generationConfig") or {}).get("responseModalities", [])
+    models = _models(model, audio_out)
+    tag = "+search" if body.get("tools") else ""          # সার্চের কোটা আলাদা, তাই বিশ্রামের হিসাবও আলাদা
     started, error, tried = time.time(), "কোনো GEMINI_API_KEY নেই", []
+    budget = int(E("GEMINI_CALL_BUDGET") or 300)
     with _lock:
-      for rnd in range(3):               # সব মডেল ব্যস্ত (503) হলে একটু থেমে আবার পুরো দফা
-        if rnd:
-            print(f"Gemini সবাই ব্যস্ত, {rnd * 20} সেকেন্ড অপেক্ষা করে আবার চেষ্টা")
-            time.sleep(rnd * 20)
-        for m in _models(model):
-              for n, key in enumerate(keys[:3]):          # প্রতি মডেলে তিনটি Gemini key ঘুরিয়ে চেষ্টা
-                  if time.time() - started > int(E("GEMINI_CALL_BUDGET") or 300):
-                      raise RuntimeError(f"Gemini সময়সীমা পেরিয়েছে ({error}; চেষ্টা: {tried})")
-                  _wait_slot()
-                  try:
-                      r = requests.post(
-                          f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent",
-                          headers={"x-goog-api-key": key}, json=body, timeout=timeout)
-                      if r.ok:
-                          if m != model:
-                              print(f"Gemini: {model} ব্যস্ত, {m} দিয়ে উত্তর এলো")
-                          return r.json()
-                      error = f"{m}/key{n + 1}: HTTP {r.status_code}"
-                      tried.append(r.status_code)
-                      if r.status_code == 400:
-                          raise RuntimeError(f"Gemini অনুরোধ ভুল: {r.text[:200]}")
-                      time.sleep({429: 25, 503: 8}.get(r.status_code, 3) * (n + 1))
-                  except (requests.Timeout, requests.ConnectionError) as e:
-                      error = f"{m}/key{n + 1}: {type(e).__name__}"
-                      tried.append(type(e).__name__)
-                      time.sleep(5)
-                  print("Gemini", error)
-    raise RuntimeError(f"Gemini ব্যর্থ ({error}; চেষ্টা: {tried})")
+        while keys:
+            live = [(m, i) for m in models if m not in _dead_models for i, k in enumerate(keys) if k not in _dead_keys]
+            if not live:
+                break
+            now = time.time()
+            if now - started > budget:
+                error += "; সময়সীমা পেরিয়েছে"
+                break
+            ready = [c for c in live if _ready_at(c[0] + tag, c[1]) <= now]
+            if not ready:
+                wake = min(_ready_at(c[0] + tag, c[1]) for c in live)
+                if (max_wait is not None and wake - now > max_wait) or wake - started > budget:
+                    error += f"; সবাই বিশ্রামে, আরও {wake - now:.0f}s"
+                    break
+                time.sleep(max(wake - now, 0.5))
+                continue
+            m, i = ready[0]                      # অগ্রাধিকার: প্রধান মডেল, তারপর বিকল্প; প্রতিটিতে key ১→৩
+            _wait_slot()
+            try:
+                r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent",
+                                  headers={"x-goog-api-key": keys[i]}, json=body, timeout=timeout)
+            except (requests.Timeout, requests.ConnectionError) as e:
+                error = f"{m}/key{i + 1}: {type(e).__name__}"
+                tried.append(type(e).__name__)
+                _busy(m + tag, i)
+                print("Gemini", error)
+                continue
+            if r.ok:
+                _strikes[m + tag] = 0
+                if m != model:
+                    print(f"Gemini: {model} ব্যস্ত, {m} দিয়ে উত্তর এলো")
+                return r.json()
+            code = r.status_code
+            error = f"{m}/key{i + 1}: HTTP {code}"
+            tried.append(code)
+            print("Gemini", error)
+            if code == 401 or code == 403 or (code == 400 and "API key" in r.text):
+                _dead_keys.add(keys[i])
+            elif code == 404:
+                _dead_models.add(m)
+            elif code == 400:
+                raise RuntimeError(f"Gemini অনুরোধ ভুল: {r.text[:200]}")
+            elif code == 429:
+                _rest(m + tag, i, _quota_wait(r))
+            else:
+                _busy(m + tag, i)
+    raise RuntimeError(f"Gemini ব্যর্থ ({error}; চেষ্টা: {tried[-8:]})")
 
 def default_model():
     return E("GEMINI_MODEL") or "gemini-3.5-flash-lite"
@@ -180,34 +240,53 @@ def _grok(prompt, parts, as_json):
     raise RuntimeError(f"Grok ব্যর্থ ({error})")
 
 # ================= সবার জন্য একটাই ডাক =================
+def _parse_json(text):
+    text = text.strip()
+    if text.startswith("```"):                    # কখনো ```json ... ``` দিয়ে মোড়া আসে
+        text = text.split("\n", 1)[-1].rsplit("```", 1)[0]
+    out = json.loads(text)
+    if isinstance(out, list) and len(out) == 1 and isinstance(out[0], dict):   # [{...}] এলে ভেতরের {...} নেওয়া
+        out = out[0]
+    return out
+
+def _gemini_text(prompt, parts, model, as_json, max_wait):
+    body = {"contents": [{"parts": (parts or []) + [{"text": prompt}]}]}
+    if as_json:
+        body["generationConfig"] = {"responseMimeType": "application/json"}
+    data = _llm_raw(model or default_model(), body, max_wait)
+    answer = data["candidates"][0]["content"]["parts"]
+    text = "".join(p.get("text", "") for p in answer if not p.get("thought"))
+    if not text:
+        raise KeyError("খালি উত্তর")
+    return text
+
 def _llm(prompt, parts=None, model=None, as_json=True):
-    """LLM_PROVIDER=auto (ডিফল্ট: আগে Gemini, ব্যর্থ হলে Grok) | grok (আগে Grok) | gemini (শুধু Gemini)"""
+    """LLM_PROVIDER=auto (ডিফল্ট: আগে Gemini, ব্যর্থ হলে Grok) | grok (আগে Grok) | gemini (শুধু Gemini)
+    auto-তে Grok নিতে পারলে Gemini-র বিশ্রাম শেষের জন্য বসে থাকে না; Grok-ও ব্যর্থ হলে তখন Gemini-র জন্য অপেক্ষা করে"""
     mode = (E("LLM_PROVIDER") or "auto").lower()
-    order = {"grok": ["grok", "gemini"], "gemini": ["gemini"]}.get(mode, ["gemini", "grok"])
-    errors = []
-    for who in order:
-        try:
-            if who == "gemini":
-                if not numbered("GEMINI_API_KEY"):
-                    errors.append("GEMINI_API_KEY নেই")
-                    continue
-                body = {"contents": [{"parts": (parts or []) + [{"text": prompt}]}]}
-                if as_json:
-                    body["generationConfig"] = {"responseMimeType": "application/json"}
-                text = _llm_raw(model or default_model(), body)["candidates"][0]["content"]["parts"][0]["text"]
-            else:
-                ok, why = grok_fits(prompt, parts)
-                if not ok:
-                    errors.append(why)
-                    continue
-                text = _grok(prompt, parts, as_json)
-            if not as_json:
-                return text
-            out = json.loads(text)
-            if isinstance(out, list) and len(out) == 1 and isinstance(out[0], dict):   # [{...}] এলে ভেতরের {...} নেওয়া
-                out = out[0]
-            return out
-        except (RuntimeError, ValueError, KeyError, IndexError, TypeError) as e:
-            errors.append(f"{who}: {e}")
-            print("LLM:", errors[-1][:200])
-    raise RuntimeError("LLM ব্যর্থ: " + " | ".join(errors)[:600])
+    fits, why = grok_fits(prompt, parts)
+    has_gemini = bool(numbered("GEMINI_API_KEY"))
+    plan = []                                      # (কে, Gemini-তে সর্বোচ্চ অপেক্ষা)
+    if mode == "grok" and fits:
+        plan.append(("grok", None))
+    if has_gemini:
+        plan.append(("gemini", 15 if fits and mode == "auto" else None))
+    if mode == "auto" and fits:
+        plan.append(("grok", None))
+        if has_gemini:
+            plan.append(("gemini", None))
+    errors = [] if has_gemini else ["GEMINI_API_KEY নেই"]
+    if not fits and mode != "gemini":
+        errors.append(why)
+    for who, max_wait in plan:
+        for attempt in range(2):                   # ভাঙা JSON হলে একই জায়গায় আর একবার
+            try:
+                text = (_gemini_text(prompt, parts, model, as_json, max_wait) if who == "gemini"
+                        else _grok(prompt, parts, as_json))
+                return _parse_json(text) if as_json else text
+            except (RuntimeError, ValueError, KeyError, IndexError, TypeError) as e:
+                errors.append(f"{who}: {e}")
+                print("LLM:", errors[-1][:200])
+                if not isinstance(e, ValueError):
+                    break
+    raise RuntimeError("LLM ব্যর্থ: " + " | ".join(errors)[-600:])

@@ -1,0 +1,135 @@
+import os, random, datetime, unittest
+from unittest import mock
+import llm
+from learning import strategy
+from timeline import timeline_validator as tv
+
+class Reply:
+    def __init__(self, code, data=None):
+        self.status_code, self.ok, self.text, self._data = code, code == 200, str(data), data or {}
+    def json(self):
+        return self._data
+
+OK = {"candidates": [{"content": {"parts": [{"text": '{"a": 1}'}]}}]}
+
+class RouterTests(unittest.TestCase):
+    def setUp(self):
+        for box in (llm._cool, llm._strikes, llm._dead_models, llm._dead_keys, llm._sent):
+            box.clear()
+        self.clock, self.calls = [1000.0], []
+        env = {"GEMINI_API_KEY": "k1", "GEMINI_API_KEY_2": "k2", "GEMINI_API_KEY_3": "k3",
+               "GEMINI_MODEL": "lite", "GEMINI_VISION_MODEL": "big"}
+        for p in (mock.patch.dict(os.environ, env, clear=True),
+                  mock.patch.object(llm.time, "time", lambda: self.clock[0]),
+                  mock.patch.object(llm.time, "sleep", lambda s: self.clock.__setitem__(0, self.clock[0] + s))):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def serve(self, answer):
+        def post(url, headers, **kw):
+            model = url.split("/models/")[1].split(":")[0]
+            self.calls.append((model, headers["x-goog-api-key"]))
+            return answer(model, headers["x-goog-api-key"])
+        p = mock.patch.object(llm.requests, "post", post)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_busy_model_is_skipped_next_time(self):
+        self.serve(lambda m, k: Reply(503) if m == "big" else Reply(200, OK))
+        self.assertEqual(llm._llm("x", model="big"), {"a": 1})
+        self.assertEqual([m for m, _ in self.calls], ["big", "big", "lite"])
+        self.calls.clear()
+        llm._llm("x", model="big")
+        self.assertEqual([m for m, _ in self.calls], ["lite"])
+        self.clock[0] += 700
+        self.calls.clear()
+        llm._llm("x", model="big")          # বিশ্রাম শেষে একবার পরখ, ব্যর্থ হলে সঙ্গে সঙ্গে বিকল্প
+        self.assertEqual([m for m, _ in self.calls], ["big", "lite"])
+
+    def test_quota_rotates_key(self):
+        self.serve(lambda m, k: Reply(429) if k == "k1" else Reply(200, OK))
+        llm._llm("x")
+        llm._llm("x")
+        self.assertEqual([k for _, k in self.calls], ["k1", "k2", "k2"])
+
+    def test_bad_key_and_missing_model(self):
+        self.serve(lambda m, k: Reply(404) if m == "big" else Reply(403) if k == "k1" else Reply(200, OK))
+        llm._llm("x", model="big")
+        self.assertEqual(self.calls, [("big", "k1"), ("lite", "k1"), ("lite", "k2")])
+
+    def test_tts_never_falls_back_to_text_model(self):
+        self.serve(lambda m, k: Reply(503))
+        with self.assertRaises(RuntimeError):
+            llm._llm_raw("tts", {"contents": [], "generationConfig": {"responseModalities": ["AUDIO"]}})
+        self.assertEqual({m for m, _ in self.calls}, {"tts"})
+
+    def test_broken_json_is_retried(self):
+        answers = [Reply(200, {"candidates": [{"content": {"parts": [{"text": "{oops"}]}}]}), Reply(200, OK)]
+        self.serve(lambda m, k: answers.pop(0))
+        self.assertEqual(llm._llm("x"), {"a": 1})
+
+class PlacementTests(unittest.TestCase):
+    def test_room_no_longer_breaks_the_scene(self):
+        objects = [{"id": "d", "type": "door", "place": "room"}, {"id": "t", "type": "table", "place": "room"},
+                   {"id": "c", "type": "cup", "place": "room", "on": "table"}]
+        r = tv.build([], objects, [{"id": "a", "x": .75, "tall": 1.0}], "a", 2.0,
+                     {"w": 768, "h": 1344, "ground": .84, "person": .38})
+        self.assertEqual(r["errors"], [])
+        self.assertEqual(set(r["state"]["objects"]), {"d", "t", "c"})
+
+class StrategyTests(unittest.TestCase):
+    def data(self):
+        now = datetime.datetime(2026, 12, 26, tzinfo=datetime.timezone.utc)
+        own, records = {}, []
+        for i in range(12):
+            good = i % 2 == 0
+            own[f"YouTube:{i}"] = {"platform": "YouTube", "id": str(i), "published": "2026-12-10T00:00:00Z",
+                                   "views": 1000 + i if good else 10 + i, "avg_watch_percent": 80 if good else 20}
+            records.append({"ids": {"youtube": str(i)}, "posted_at": "20261210_000000", "mood": "funny" if good else "sad",
+                            "brief": {"content_mode": "story" if good else "info", "target_seconds": 18 if good else 40}})
+        return now, own, records
+
+    def test_learns_and_prefers_winners(self):
+        now, own, records = self.data()
+        board = strategy.learn(records, own, now)
+        self.assertEqual(board["videos_used"], 12)
+        self.assertGreater(board["arms"]["content_mode"]["story"]["score"], board["arms"]["content_mode"]["info"]["score"])
+        rng = random.Random(1)
+        picks = [strategy.choose(board, rng=rng)["content_mode"] for _ in range(400)]
+        self.assertGreater(picks.count("story"), 3 * picks.count("info"))
+
+    def test_cold_start_and_little_data(self):
+        self.assertIn(strategy.choose({})["content_mode"], strategy.MODES)
+        now, own, records = self.data()
+        self.assertEqual(strategy.learn(records[:2], dict(list(own.items())[:2]), now)["videos_used"], 0)
+
+    def test_script_gate(self):
+        self.assertTrue(strategy.script_problem(["এক দুই", "এক দুই।"]))
+        self.assertEqual(strategy.script_problem(["এক দুই", "তিন চার"]), "")
+
+if __name__ == "__main__":
+    unittest.main()
+
+class ExplainerTests(unittest.TestCase):
+    def test_bad_design_still_renders_something_valid(self):
+        from explainer import scene
+        v = scene.clean({"layout": "bars", "items": [{"icon": "abc", "label": "x"}], "enter": "teleport"}, 0)
+        self.assertEqual(v["items"][0]["icon"], "💡")
+        self.assertIn(v["layout"], scene.LAYOUTS)
+        self.assertNotEqual(v["layout"], "bars")          # সংখ্যা ছাড়া চার্ট নয়
+        self.assertIn(v["enter"], scene.ENTERS)
+        self.assertEqual(scene.clean(None, 3)["layout"], "hero")
+
+    def test_plan_from_llm_answer(self):
+        from explainer import writer
+        out = {"title": "ট", "scenes": [{"narration_bn": f"লাইন {w}", "visual": {"layout": "hero"}} for w in "কখগঘঙচ"]}
+        plan = writer.build_plan(out, {"topic": "t"}, {"hook_type": "question"})
+        self.assertEqual((plan["format"], len(plan["scenes"]), plan["brief"]["hook_type"]), ("explainer", 6, "question"))
+
+    def test_learns_from_viral_and_ignores_tiny_own_data(self):
+        rows = [{"views": 5_000_000 if i % 2 else 60_000, "like_rate": .05, "depth": "deep", "seconds": 30,
+                 "hook_type": "myth_bust" if i % 2 else "question"} for i in range(20)]
+        public = strategy.learn_public(rows)
+        self.assertGreater(public["arms"]["hook_type"]["myth_bust"]["score"], public["arms"]["hook_type"]["question"]["score"])
+        own = {"videos_used": 3, "arms": {"hook_type": {"question": {"good": 3, "bad": 0, "videos": 3, "score": 1}}}}
+        self.assertEqual(strategy.combine(public, own)["arms"], public["arms"])

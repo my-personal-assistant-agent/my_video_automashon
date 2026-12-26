@@ -20,7 +20,8 @@ def publish(dm, store, cache: str) -> dict:
         "quality": {"brief_present": bool(brief), "playbook_present": bool(playbook)},
     }
     if store.enabled():
-        store.put("knowledge/brief.json", brief)
+        if brief:                      # খালি ফল দিয়ে আগের ভালো নির্দেশনা চাপা দেওয়া হয় না
+            store.put("knowledge/brief.json", brief)
         store.put("knowledge/knowledge.json", {"manifest": manifest, "brief": brief, "playbook": playbook})
         store.put("knowledge/manifest.json", manifest)
     local = Path(cache) / "knowledge"

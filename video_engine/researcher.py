@@ -177,7 +177,7 @@ def youtube_public():
         ids += [i["id"] for i in res.get("items", [])]
     except Exception as e:
         print("ট্রেন্ড আনা যায়নি:", safe(e))
-    queries = [q.strip() for q in (E("RESEARCH_QUERIES") or "বাংলা নাটক shorts,বাংলা কার্টুন গল্প,বাংলা ফানি নাটক,bangla short drama").split(",")]
+    queries = [q.strip() for q in (E("RESEARCH_QUERIES") or "বাংলা টেক এক্সপ্লেইন shorts,কীভাবে কাজ করে বাংলা,অজানা তথ্য বিজ্ঞান বাংলা,how it works explained shorts").split(",")]
     after = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=30)).strftime("%Y-%m-%dT00:00:00Z")
     for q in queries[:5]:                                  # প্রতি সার্চে ১০০ কোটা ইউনিট
         res = api.search().list(part="id", q=q, type="video", videoDuration="short", order="viewCount", publishedAfter=after,

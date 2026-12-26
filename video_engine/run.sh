@@ -9,4 +9,5 @@ fi
 python3 -m pip install -q -r requirements.txt
 python3 -m playwright install --with-deps chromium      # PixiJS চালানোর ব্রাউজার
 set -a; . ./.env; set +a
+export HF_HUB_DISABLE_PROGRESS_BARS=1     # লগে আপলোড-বারের ভিড় কমানো
 PYTHONUNBUFFERED=1 python3 -u director_graph.py

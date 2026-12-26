@@ -38,6 +38,43 @@ def check_schema(value, schema=SCHEMA, at="scene"):
             errors += check_schema(item, schema["items"], f"{at}[{i}]")
     return errors
 
+def clean_objects(rows):
+    """LLM কখনো place: "room"/"middle"/"back-left" লেখে। এর জন্য পুরো ভিডিও বাতিল না করে কোডেই ঠিক মানে বসানো হয়"""
+    if not isinstance(rows, list):
+        return rows
+    rows = [dict(o) if isinstance(o, dict) else o for o in rows]
+    good = ("left", "center", "right")
+    taken, loose, tables = set(), [], []
+    for o in rows:
+        if not isinstance(o, dict):
+            continue
+        kind = o.get("type") if isinstance(o.get("type"), str) else None
+        if "state" in o and not isinstance(o["state"], str):
+            del o["state"]
+        if "on" in o and not isinstance(o["on"], str):
+            del o["on"]
+        if kind == "table":
+            tables.append(o.get("id"))
+        if kind not in TYPES or TYPES[kind].get("pickable"):
+            o.pop("place", None)                       # হাতে তোলার জিনিস টেবিলের ওপর বসে, place লাগে না
+            continue
+        word = str(o.get("place") or "").lower()
+        side = next((g for g in ("left", "right") if g in word), None)
+        side = side or ("center" if "cent" in word or "middle" in word else None)
+        if side:
+            o["place"] = side
+            taken.add(side)
+        else:
+            loose.append(o)
+    for o in loose:                                    # অজানা জায়গা: যেটা এখনো খালি
+        order = ("left", "center", "right") if o["type"] == "door" else ("right", "left", "center") if o["type"] == "plant" else good
+        o["place"] = next((g for g in order if g not in taken), order[0])
+        taken.add(o["place"])
+    for o in rows:                                     # টেবিল একটাই থাকলে ভুল "on" সেটাতেই
+        if isinstance(o, dict) and o.get("type") in TYPES and TYPES[o["type"]].get("pickable") and len(tables) == 1 and o.get("on") != tables[0]:
+            o["on"] = tables[0]
+    return rows
+
 def location(scene):
     b = scene.get("background") or {}
     b = b if isinstance(b, dict) else {"prompt": b}
@@ -67,6 +104,7 @@ def _objects(rows, ground, unit_u):
 def build(actions, objects, actors, speaker, speech, bg, angle_k=1.0, state=None, fps=30):
     """actors: [{id, x, tall}] ; bg: {w, h, ground, person} ; state: আগের দৃশ্য থেকে (একই জায়গা হলে)।
     ফল: {timeline, lead, duration, errors, state}। errors থাকলে timeline=None"""
+    objects = clean_objects(objects)          # পুরোনো checkpoint-এর পরিকল্পনাতেও কাজ করে
     errors = check_schema({"actions": actions, "objects": objects})
     if errors:
         return {"timeline": None, "lead": 0.0, "duration": speech, "errors": errors, "state": state}

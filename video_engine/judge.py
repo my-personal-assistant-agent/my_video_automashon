@@ -194,7 +194,10 @@ def evaluate(video, topic, context, folder):
                  "compare it with spoken_line and report mispronounced or missing words.")
         facts = ""
     lint = []
-    if context.get("spans"):                         # গতির মাপ: কোড দিয়ে, দুই মোডেই
+    if context.get("explainer"):
+        howto += (" This is an animated EXPLAINER with motion graphics, not a drama: score story_twist as clarity and "
+                  "payoff of the explanation, and report any factual error as stage \"script\".")
+    if context.get("spans") and not context.get("explainer"):      # গতির মাপ: কোড দিয়ে, দুই মোডেই
         try:
             rep, lint = motion.analyze(video, context["spans"], context.get("scenes") or [])
             ev["measured_motion"] = motion.compact(rep)

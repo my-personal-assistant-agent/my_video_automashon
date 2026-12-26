@@ -4,6 +4,7 @@ import requests
 from tools import hf_tools as store
 from llm import _llm
 from llm import vision_model
+from learning import strategy
 from tools.net import safe
 from tools.notify_tools import notify
 
@@ -52,26 +53,37 @@ def trending(limit=12):
         return []
 
 # ---------- ডেটা সংগ্রহ ও বিশ্লেষণ ----------
+# অন্যদের ভাইরাল এক্সপ্লেইন ভিডিও খোঁজার প্রশ্ন; VIRAL_QUERIES (কমা দিয়ে) দিলে সেগুলো
+SEARCHES = (("বাংলা টেক এক্সপ্লেইন shorts", "bn"), ("কীভাবে কাজ করে বাংলা", "bn"), ("অজানা তথ্য বিজ্ঞান বাংলা", "bn"),
+            ("মোবাইল টিপস বাংলা shorts", "bn"), ("AI বাংলা ব্যাখ্যা", "bn"), ("how it works explained shorts", "en"),
+            ("tech explained animation shorts", "en"), ("science explained shorts", "en"), ("kaise kaam karta hai shorts", "hi"))
+MIN_VIEWS = int(E("VIRAL_MIN_VIEWS") or 50000)
+MAX_SECONDS = int(E("VIRAL_MAX_SECONDS") or 90)
+PER_RUN = int(E("STUDY_PER_RUN") or 6)
+
 def discover(playbook, occasions):
-    queries = _llm(
-        "Propose 4 YouTube search queries (Bangla, max 5 words each) that surface currently popular Bangla "
-        "vertical short videos. Mix: evergreen emotional stories, cartoon explainers, jokes, poems, and "
-        f"anything tied to these upcoming occasions: {json.dumps(occasions, ensure_ascii=False)}. "
-        'Return JSON {"queries": [...]}')["queries"][:4]
+    """প্রতি রানে ৫টা প্রশ্ন, দিন অনুযায়ী ঘুরে (প্রতি সার্চে ১০০ কোটা ইউনিট)"""
+    own = [(q.strip(), "bn") for q in (E("VIRAL_QUERIES") or "").split(",") if q.strip()]
+    pool = own or list(SEARCHES)
+    start = datetime.date.today().toordinal() * 5 % len(pool)
     api, ids = yt(), []
-    after = (datetime.datetime.utcnow() - datetime.timedelta(days=45)).strftime("%Y-%m-%dT00:00:00Z")
-    for q in queries:
+    after = (datetime.datetime.utcnow() - datetime.timedelta(days=365)).strftime("%Y-%m-%dT00:00:00Z")
+    for q, lang in (pool[start:] + pool[:start])[:5]:
         res = api.search().list(part="id", q=q, type="video", videoDuration="short", order="viewCount",
-                                publishedAfter=after, regionCode="BD", relevanceLanguage="bn",
-                                maxResults=10).execute()
+                                publishedAfter=after, relevanceLanguage=lang, maxResults=15).execute()
         ids += [i["id"]["videoId"] for i in res.get("items", [])]
     return list(dict.fromkeys(ids))
+
+def viral(items):
+    """যথেষ্ট ভিউ আছে এমনগুলো, সাড়া অনুযায়ী সাজানো"""
+    return sorted((m for m in items if m["views"] >= MIN_VIEWS),
+                  key=lambda m: -strategy.viral_score(m["views"], m["like_rate"], m["comment_rate"]))
 
 def meta(api, ids):
     out = []
     for i in api.videos().list(part="snippet,statistics,contentDetails", id=",".join(ids)).execute()["items"]:
         st, sn = i["statistics"], i["snippet"]
-        if seconds(i["contentDetails"]["duration"]) > 70:
+        if seconds(i["contentDetails"]["duration"]) > MAX_SECONDS:
             continue
         pub = datetime.datetime.fromisoformat(sn["publishedAt"].replace("Z", "+00:00")).replace(tzinfo=None)
         age = max((datetime.datetime.utcnow() - pub).days, 1)
@@ -95,6 +107,9 @@ def top_comments(api, vid):
 LESSON = """Return JSON:
 {content_mode: one of jokes_compilation|explainer|story|poem|skit|motivation|info|other,
  topic, keywords: [up to 5 short words], occasion: string or "",
+ hook_type: one of question|surprising_fact|myth_bust|problem|mistake|challenge|comparison|other,
+ angle: one of how_it_works|versus|myth_vs_fact|top_list|what_if|history|safety_tip|other,
+ animation_ideas: [how the pictures and movement explain each point, as reusable technique],
  duration_seen_seconds: number (the length of the video as you watched it),
  timeline: [at least 5 items {t_seconds, seen, heard}] covering the whole video in order (proof that you watched it),
  evergreen: {is_evergreen: bool, reason},
@@ -179,7 +194,9 @@ def index_row(l):
             "keywords": [str(k).lower() for k in a.get("keywords", [])], "emotions": emotions,
             "bucket": "short" if dur <= 20 else "mid" if dur <= 35 else "long", "channel": m["channel"],
             "published": m["published_bd"], "depth": l.get("depth", "deep"),
-            "score": round(math.log10(m["views_per_day"] + 1) + 5 * m["like_rate"], 2)}
+            "score": round(math.log10(m["views_per_day"] + 1) + 5 * m["like_rate"], 2),
+            "hook_type": a.get("hook_type"), "angle": a.get("angle"), "seconds": dur, "views": m.get("views"),
+            "like_rate": m.get("like_rate"), "comment_rate": m.get("comment_rate")}
 
 def compact(l):
     a, m = l["analysis"], l["meta"]
@@ -188,7 +205,7 @@ def compact(l):
             "storytelling": a.get("storytelling"), "retention": a.get("retention_tactics"), "why_watch": a.get("why_people_watch"),
             "middle": a.get("middle"), "ending": a.get("ending"), "voice": a.get("voice"),
             "music": a.get("music"), "visuals": a.get("visuals"), "comment_insight": a.get("comment_insight"),
-            "why_it_works": a.get("why_it_works"), "rules": a.get("reusable_rules")}
+            "why_it_works": a.get("why_it_works"), "rules": a.get("reusable_rules"), "animation": a.get("animation_ideas")}
     return json.dumps(pick, ensure_ascii=False)[:1600]
 
 def get_index():
@@ -243,7 +260,7 @@ def synthesize(index):
                         "publish_times": [r["published"] for r in rows[:15]], "occasions": [r["occasion"] for r in rows if r["occasion"]][:10]}
     old = load_playbook()
     new = _llm(
-        "Rebuild our short-video playbook from these studied videos and our own results. Different creators "
+        "Rebuild our short-video playbook mainly from these studied viral videos (our channel is new, so our own results are weak evidence). Different creators "
         "start, tell and end differently; find what is common among the strongest and where variety is fine. "
         "Keep proven rules, drop weak ones. Return JSON: {general: {principles: [max 15], avoid: []}, "
         "by_mode: {<mode>: {hooks: [patterns and when to use each], middle: [what to say and how much], "
@@ -275,7 +292,11 @@ def run():
     if os.path.exists(path):
         ids += re.findall(r"(?:v=|shorts/|youtu\.be/)([\w-]{11})", open(path, encoding="utf-8").read())
     ids = [i for i in dict.fromkeys(ids) if i not in known]
-    items = sorted(meta(api, ids[:40]) if ids else [], key=lambda m: -m["views_per_day"])[:4]
+    found = []
+    for k in range(0, len(ids), 50):
+        found += meta(api, ids[k:k + 50])
+    items = viral(found)[:PER_RUN]
+    print(f"ভাইরাল খোঁজ: {len(found)}টার মধ্যে {len(items)}টা পড়া হবে (কমপক্ষে {MIN_VIEWS} ভিউ)")
     added, journal, log, fresh = 0, [], store.safe_get("knowledge/study_log.json", []), []
     for m in items:
         try:

@@ -7,6 +7,7 @@ import json, datetime, statistics
 from typing import TypedDict
 import data_manager as dm
 from llm import _llm
+from learning import knowledge, strategy
 from tools.net import safe
 
 class S(TypedDict, total=False):
@@ -44,9 +45,8 @@ def sort_public(s):
     keep, drop, seen = [], list(s["dropped"]), set()
     for v in s["public"]:
         title = " ".join(str(v.get("title", "")).lower().split())
-        bangla = any("\u0980" <= c <= "\u09ff" for c in title + str(v.get("channel", ""))) or "bangla" in title
-        why = ("একই শিরোনাম আগে আছে" if title and title in seen else "বাংলা দর্শকের ভিডিও মনে হয় না" if not bangla
-               else "যথেষ্ট ভিউ নেই" if (v.get("views") or 0) < 10000 else "")
+        why = ("একই শিরোনাম আগে আছে" if title and title in seen
+               else "যথেষ্ট ভিউ নেই" if (v.get("views") or 0) < knowledge.MIN_VIEWS else "")
         seen.add(title)
         if why:
             drop.append({"source": "public", "id": v.get("video_id"), "title": v.get("title"), "reason": why})
@@ -64,6 +64,8 @@ def sort_public(s):
 
 def brief(s):
     own = sorted(s["useful"]["own"], key=lambda v: -v["views"])
+    if len(own) < strategy.OWN_MIN_VIDEOS:        # নতুন চ্যানেল: নিজের অল্প ফল থেকে সিদ্ধান্ত নয়
+        own = []
     pick = lambda v: {k: v.get(k) for k in ("platform", "title", "result", "views", "avg_watch_seconds", "skip_rate_percent", "likes", "comments")}
     lessons = [{k: (x.get("analysis") or {}).get(k) for k in ("hook", "storytelling", "retention_tactics", "why_people_watch", "ending")}
                for x in s["lessons"][:8]]

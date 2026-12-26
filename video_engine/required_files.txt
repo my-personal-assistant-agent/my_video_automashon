@@ -82,3 +82,9 @@ world/path_planner.js
 world/walkable_areas.json
 world/world_coordinates.js
 writer.py
+learning/strategy.py
+explainer/__init__.py
+explainer/writer.py
+explainer/scene.py
+explainer/render.py
+explainer/stage.js

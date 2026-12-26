@@ -11,12 +11,14 @@ import job as p
 from tools import audio_tools as voice
 import asset_processing, video_shuter, video_render
 import writer, scene_planner, provenance
+from explainer import writer as explainer_writer, render as explainer_render
 from learning import skills
 from qa import render_checks, animation_checks
 from job import duration
 from tools import hf_tools as store
 from learning import knowledge
 from learning import human
+from learning import strategy
 from tools.net import safe
 from tools.notify_tools import notify
 from tools import upload_tools, music_tools
@@ -76,6 +78,9 @@ def ingest(s):
                              "mood, narrator, art style, music choice, hook type, pacing.",
              "recent_videos": fps[-6:],
              "analyst_brief": store.safe_get("knowledge/brief.json", {}) if store.enabled() else {}}
+    board = store.safe_get("knowledge/scoreboard.json", {}) if store.enabled() else {}
+    extra["creative_strategy"] = strategy.choose(board, fps)
+    print("আজকের কৌশল:", extra["creative_strategy"])
     return {"titles": titles, "report": report, "fingerprints": fps, "directives": directives,
             "extra": extra, "attempt": 0, "versions": [], "natok": nat or {}}
 
@@ -84,6 +89,8 @@ def decide(s):
     os.makedirs(p.JOB, exist_ok=True)
     if s.get("natok"):
         plan = natok.build_plan(s["natok"])                # সংলাপ অপরিবর্তিত; প্রুফরিড/পুনর্লিখন নেই
+    elif E("VIDEO_STYLE", "explainer").lower() == "explainer":
+        plan = agent.proofread(explainer_writer.write(s["titles"], s["extra"]))
     else:
         plan = None
         if writer.available():                             # নাট্যকার (Groq); ব্যর্থ হলে পরিচালক নিজে লেখে
@@ -104,11 +111,36 @@ def decide(s):
         json.dump(p.past_titles() + [plan["title"]], f, ensure_ascii=False)
     return {"plan": plan, "seed": random.randint(1, 10**6)}
 
+def explain_render(s):
+    """এক্সপ্লেইনার: ছবি জোগাড় বা চরিত্র লাগে না; কণ্ঠ → অ্যানিমেশন → mp4"""
+    plan = s["plan"]
+    auds, _ = voice.synth_all(plan, p.JOB)
+    specs = [explainer_render.build_spec(sc, i, duration(a), s["seed"]) for i, (sc, a) in enumerate(zip(plan["scenes"], auds))]
+    clips = explainer_render.render(specs, p.JOB)
+    return finish_render(s, plan, clips, auds)
+
+def finish_render(s, plan, clips, auds):
+    final = video_render.run(plan, clips, auds, p.JOB)                       # অডিও + ভিডিও → mp4
+    qa = render_checks.report(final, [video_render.clip_info(c).get("qa") for c in clips],
+                              sum(duration(c) for c in clips),
+                              os.path.join(p.JOB, "qa_report.json"))
+    if qa["status"] != "pass":
+        raise RuntimeError(f"ভিডিও QA ব্যর্থ: {qa['issues'][:4]}")
+    cut = plan.get("cutout") or {}
+    bad = provenance.unknown([e["path"] for part in ("chars", "bgs", "props") for e in cut.get(part, {}).values() if e.get("path")])
+    if bad:
+        raise RuntimeError(f"লাইসেন্স অজানা ছবি, প্রকাশ বন্ধ: {bad}")
+    keep = os.path.join(p.JOB, f"v{s['attempt']}.mp4")
+    shutil.copy(final, keep)
+    return {"video": keep, "spans": judge.scene_times(clips), "plan": plan}
+
 def render(s):
     for name in ("final.mp4", "voice.mp4"):          # সংশোধিত পরিকল্পনা: শুধু বদলানো দৃশ্য নতুন করে হবে
         path = os.path.join(p.JOB, name)
         if os.path.exists(path):
             os.remove(path)
+    if s["plan"].get("format") == "explainer":
+        return explain_render(s)
     if "objects" not in s["plan"]:                         # কে কী করবে: একবারই
         s["plan"] = scene_planner.plan_actions(s["plan"])
     if E("VOICE_MODE", "narrator").lower() == "narrator":
@@ -125,26 +157,15 @@ def render(s):
         except animation_checks.ActionError as e:          # মাপে ব্যর্থ দৃশ্য পরিকল্পক শুধরে আবার
             if attempt == 2 or not scene_planner.repair(plan, e.scene, e.issues):
                 raise
-    final = video_render.run(plan, clips, auds, p.JOB)                       # অডিও + ভিডিও → mp4
-    qa = render_checks.report(final, [video_render.clip_info(c).get("qa") for c in clips],
-                              sum(duration(c) for c in clips),
-                              os.path.join(p.JOB, "qa_report.json"))
-    if qa["status"] != "pass":
-        raise RuntimeError(f"ভিডিও QA ব্যর্থ: {qa['issues'][:4]}")
-    cut = plan.get("cutout") or {}
-    bad = provenance.unknown([e["path"] for part in ("chars", "bgs", "props") for e in cut.get(part, {}).values() if e.get("path")])
-    if bad:
-        raise RuntimeError(f"লাইসেন্স অজানা ছবি, প্রকাশ বন্ধ: {bad}")
-    keep = os.path.join(p.JOB, f"v{s['attempt']}.mp4")
-    shutil.copy(final, keep)
-    return {"video": keep, "spans": judge.scene_times(clips), "plan": plan}
+    return finish_render(s, plan, clips, auds)
 
 def judge_node(s):
     plan = s["plan"]
     context = {"owner": s["directives"], "playbook": knowledge.playbook_for(plan.get("brief") or {}),
                "recent": s["fingerprints"],
                "spans": s.get("spans"), "lines": [sc.get("narration_bn") for sc in plan["scenes"]],
-               "cameras": [sc.get("camera") for sc in plan["scenes"]], "scenes": plan["scenes"]}
+               "cameras": [sc.get("camera") for sc in plan["scenes"]], "scenes": plan["scenes"],
+               "explainer": plan.get("format") == "explainer"}
     verdict = None
     for wait in (0, 90, 180):          # 503 সাধারণত সাময়িক: অপেক্ষা করে আবার, তবু না হলে থামা (পরের রানে এখান থেকেই চলবে)
         time.sleep(wait)
@@ -195,8 +216,11 @@ def advise(s):
     if fixable:
         keep = {k: plan.get(k) for k in ("look_en", "art_style", "music", "ambience", "brief", "cutout")}
         try:
-            new = agent.revise(plan, [{"scene": i.get("scene"), "problem": i["problem"], "fix": i.get("fix")} for i in fixable],
-                               s["extra"].get("motion_guide"))
+            if plan.get("format") == "explainer":
+                new = explainer_writer.revise(plan, fixable)
+            else:
+                new = agent.revise(plan, [{"scene": i.get("scene"), "problem": i["problem"], "fix": i.get("fix")} for i in fixable],
+                                   s["extra"].get("motion_guide"))
             new.update({k: x for k, x in keep.items() if x is not None})
             plan = new
         except Exception as e:
