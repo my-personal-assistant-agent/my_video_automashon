@@ -53,15 +53,23 @@ def dialogue(s):
     o = s["outline"]
     fix = f"\nYour previous answer was rejected: {s['problem']}. Fix it." if s.get("problem") else ""
     out = ask(
-        "Write the screenplay for this Bangla natok as 8 to 12 scenes, one spoken line each. Dialogue must sound like real people: "
-        "short reactions, interruptions, each character keeps their own way of speaking. Return JSON: {scenes: [{speaker (character id "
-        "or \"narrator\"), narration_bn (ONE spoken Bangla sentence, 3-9 words), emotion (one of " + ", ".join(agent.EMOTIONS) + "), "
+        "Write the screenplay for this Bangla natok as 8 to 12 visual scenes, one spoken line each. The default voice mode is a "
+        "single narrator: every scene MUST use speaker=\"narrator\" and the narration must connect the whole story naturally; "
+        "characters should act silently through the visual field. Use short, vivid Bangla narration with a hook, rising action, "
+        "clear cause-and-effect, a twist or emotional turn, and a satisfying final line. Return JSON: {scenes: [{speaker (always \"narrator\"), "
+        "narration_bn (ONE spoken Bangla sentence, 5-16 words), emotion (one of " + ", ".join(agent.EMOTIONS) + "), "
         "pause_after (0-1.2), shot [visible character ids], background: {prompt (English, the empty place)}, visual (English), "
         "angle: wide|medium|close (first is wide), camera: " + "|".join(agent.CAMERAS) + ", transition: " + "|".join(agent.TRANSITIONS) + ", "
+        "bubble (optional: {actor: character id, text: a short 2-7 word Bangla quote shown in a white comic speech bubble; "
+        "use only for important direct-speech moments, maximum 4 scenes; never put the full narration here}), "
         "emphasis [1 word copied from narration_bn]}]}. Use at least 3 places unless the story needs one room; keep the background "
-        "prompt identical while the place does not change.\nSKILLS:\n" + skills.read(("bengali_voice_direction", "character_acting"), 900) + fix + "\nStory: " + trim(o, 2200))
+        "prompt identical while the place does not change. Every scene must name visible characters and a concrete visual action; "
+        "do not make all scenes static talking heads.\nSKILLS:\n" + skills.read(("bengali_voice_direction", "character_acting", "scene_continuity"), 1200) + fix + "\nStory: " + trim(o, 2200))
+    scenes = out.get("scenes") or []
+    for scene in scenes:
+        scene["speaker"] = "narrator"
     return {"plan": {**{k: o.get(k) for k in ("title", "description", "hashtags", "mood", "style_bible", "characters")},
-                     "narrator": "female", "scenes": out.get("scenes") or []}, "tries": s["tries"] + 1}
+                 "narrator": o.get("narrator") if o.get("narrator") in ("female", "male") else "female", "voice_mode": "narrator", "scenes": scenes}, "tries": s["tries"] + 1}
 
 def check(s):
     plan = {k: v for k, v in json.loads(json.dumps(s["plan"])).items() if v is not None}    # খালি ঘর বাদ

@@ -6,7 +6,7 @@ if ! command -v ffmpeg >/dev/null || [ ! -f /usr/share/fonts/truetype/noto/NotoS
   sudo apt-get update -qq
   sudo apt-get install -y -qq ffmpeg fonts-noto-core
 fi
-pip install -q -r requirements.txt
+python3 -m pip install -q -r requirements.txt
 python3 -m playwright install --with-deps chromium      # PixiJS চালানোর ব্রাউজার
 set -a; . ./.env; set +a
 PYTHONUNBUFFERED=1 python3 -u director_graph.py

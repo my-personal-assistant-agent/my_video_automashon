@@ -5,7 +5,7 @@
   const GROUND = { wide: .78, medium: .82, close: .9 }, PUSH = { wide: 0, medium: .12, close: .3 };
   const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
   const ease = x => .5 - .5 * Math.cos(Math.PI * clamp(x, 0, 1));
-  let app, S, world, bg, actors = [], props = [], fx, fxItems = [], caption, veil, TL = null, objects = [], performanceTime = 0, camNow = [0, 0, 0];
+  let app, S, world, bg, actors = [], props = [], fx, fxItems = [], caption, bubble, veil, TL = null, objects = [], performanceTime = 0, camNow = [0, 0, 0];
 
   const rand = seed => () => (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296;
 
@@ -106,6 +106,8 @@ return { rig: R, root, nodes, mouth, lids };
     makeEffect();
     caption = makeCaption();
     app.stage.addChild(caption);
+    bubble = makeBubble();
+    app.stage.addChild(bubble.box);
     veil = new PIXI.Graphics().rect(0, 0, W, H).fill(S.transition === "flash" ? 0xffffff : 0x000000);
     app.stage.addChild(veil);
     await document.fonts.ready;
@@ -169,6 +171,32 @@ return { rig: R, root, nodes, mouth, lids };
       }
     });
     return box;
+  }
+
+  function makeBubble() {
+    const box = new PIXI.Container();
+    const bg = new PIXI.Graphics();
+    const text = new PIXI.Text({ text: "", style: { fontFamily: "bn, sans-serif", fontSize: 46, fill: 0x161616,
+      align: "center", wordWrap: true, wordWrapWidth: 430, padding: 8 } });
+    text.anchor.set(.5);
+    box.addChild(bg, text);
+    box.visible = false;
+    return { box, bg, text };
+  }
+
+  function updateBubble() {
+    if (!bubble || !S.bubble || !S.bubble.text) { if (bubble) bubble.box.visible = false; return; }
+    const target = actors.find(a => a.id === S.bubble.actor) || actors[0];
+    if (!target || !target.root.visible) { bubble.box.visible = false; return; }
+    bubble.text.text = S.bubble.text;
+    const w = Math.min(610, Math.max(260, bubble.text.width + 70)), h = Math.max(112, bubble.text.height + 46);
+    bubble.bg.clear().roundRect(-w / 2, -h, w, h, 30).fill({ color: 0xffffff, alpha: .96 })
+      .poly([-32, -8, 0, 24, 32, -8]).fill({ color: 0xffffff, alpha: .96 });
+    bubble.text.position.set(0, -h / 2 - 2);
+    const x = clamp(target.root.x, w / 2 + 18, W - w / 2 - 18);
+    const y = clamp(target.root.y - (target.screen?.h || 500) * .72, h + 28, H - 260);
+    bubble.box.position.set(x, y);
+    bubble.box.visible = true;
   }
 
   // প্রতিটি জোড়ার কোণ (রেডিয়ান)। d = +1 ছবির বাঁ দিকের অঙ্গ, -1 ডান দিকের; ধনাত্মক d*কোণ = বাইরের দিকে ওঠা
@@ -459,6 +487,7 @@ return { rig: R, root, nodes, mouth, lids };
       }
     }
 
+    updateBubble();
     moveEffect(t);
     caption.alpha = clamp((t - (S.lead || 0) - .1) / .2, 0, 1);
     veil.alpha = S.transition === "flash" ? clamp(1 - t / .12, 0, 1) : S.transition === "fade" ? clamp(1 - t / .3, 0, 1) : 0;

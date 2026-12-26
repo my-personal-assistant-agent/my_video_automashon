@@ -18,6 +18,8 @@ def plan_actions(plan):
         "scenes need 0-1 actions, never more than 3, and movement before a line should stay short. "
         f"Actions: {', '.join(tv.ACTIONS)}. Object types: {', '.join(tv.TYPES)}. "
         "Use a plant (foreground decoration) only if it fits the place. "
+        "Never place two visible standing characters at the same position; use left, center and right spacing, and keep at least "
+        "0.16 world units between them. If a scene has no explicit interaction, prefer 0 actions and stable separated blocking. "
         "walk_to target is an object id or left|center|right. put_down target is a table id. cup/book/phone need \"on\": a table id. "
         "A closed door needs open_door before enter_room. 'speak' marks when the line starts (actions before it happen first). "
         "Objects belong to a location: copy the location string exactly; max 2 furniture objects per location.\n"
@@ -62,7 +64,8 @@ def repair(plan, i, problems):
             f"Actions: {json.dumps(scene.get('actions'), ensure_ascii=False)}\nObjects here: "
             f"{json.dumps([o for o in plan.get('objects') or [] if o.get('location') == loc], ensure_ascii=False)}\n"
             f"Problems: {problems[:5]}\nReturn JSON {{\"actions\": [{{actor, type, target}}], \"objects\": [{{id, type, place, on, state}}]}} "
-            "(objects = the complete list for this location).")
+        "(objects = the complete list for this location). Also return optional positions {character_id: left|center|right} when "
+        "the current blocking overlaps; do not make characters walk through each other.")
         actions = _actions(res.get("actions"))
     except Exception as e:
         print("পরিকল্পনা শুধরানো যায়নি:", safe(e))

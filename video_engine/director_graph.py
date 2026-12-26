@@ -94,6 +94,11 @@ def decide(s):
                 print("নাট্যকার ব্যর্থ:", safe(e))
         plan = agent.proofread(plan or agent.make_plan(s["titles"], s["report"], s["extra"]))
     plan = design.decide(plan, s["fingerprints"], s["directives"])
+    if E("VOICE_MODE", "narrator").lower() == "narrator":
+        plan["voice_mode"] = "narrator"
+        for scene in plan.get("scenes", []):
+            scene["speaker"] = "narrator"
+            scene["speech_bn"] = scene.get("speech_bn") or scene.get("narration_bn", "")
     plan = music_tools.fetch(plan, p.JOB)
     plan = music_tools.fetch_ambience(plan, p.JOB)
     with open(p.HISTORY, "w", encoding="utf-8") as f:
@@ -107,6 +112,11 @@ def render(s):
             os.remove(path)
     if "objects" not in s["plan"]:                         # কে কী করবে: একবারই
         s["plan"] = scene_planner.plan_actions(s["plan"])
+    if E("VOICE_MODE", "narrator").lower() == "narrator":
+        s["plan"]["voice_mode"] = "narrator"
+        for scene in s["plan"].get("scenes", []):
+            scene["speaker"] = "narrator"
+            scene["speech_bn"] = scene.get("speech_bn") or scene.get("narration_bn", "")
     auds, _ = voice.synth_all(s["plan"], p.JOB)
     plan, manifest = asset_processing.run(s["plan"], p.JOB)                  # ছবি জোগাড় ও প্রক্রিয়া
     for attempt in range(3):

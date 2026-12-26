@@ -142,7 +142,10 @@ def scene_spec(s, i):
         speaking = cid == sc.get("speaker")
         mine = emo if speaking or len(ids) == 1 else "neutral"
         rig = next((ch["variants"][v] for v in VARIANT.get(mine, []) if v in ch["variants"]), ch["variants"]["main"])
-        x = {"left": .25, "center": .5, "right": .75}.get((sc.get("positions") or {}).get(cid), slots[j])
+        requested = {"left": .25, "center": .5, "right": .75}.get((sc.get("positions") or {}).get(cid))
+        x = requested if requested is not None and all(abs(requested - q) >= .16 for q in [a["x"] for a in actors]) else slots[j]
+        if any(abs(x - q["x"]) < .16 for q in actors):
+            x = next((q for q in (.18, .32, .5, .68, .82) if all(abs(q - a["x"]) >= .16 for a in actors)), x)
         right = x < .5 or (x == .5 and j % 2 == 0)
         voice = next((c.get("voice") for c in plan["characters"] if c["id"] == cid), "male")
         actors.append({"id": cid, "sheet": man["chars"][cid]["sheet"], "rig": rig, "views": {v: ch["variants"][v] for v in ("side", "back") if v in ch["variants"]}, "x": x, "speaking": speaking, "emotion": mine,
@@ -160,6 +163,7 @@ def scene_spec(s, i):
     return {"frames": max(int(round(total * FPS)), 2), "bg": bg["image"], "ground": bg["ground_y"], "person": bg["person_height"],
             "tint": tint, "angle": angle, "camera": sc.get("camera") or "zoom_in", "emotion": emo_raw, "actors": actors, "props": props,
             "env": env, "speech": len(env) / ANIM_FPS, "words": sc["narration_bn"].split(), "emphasis": sc.get("emphasis", []),
+            "bubble": sc.get("bubble") if isinstance(sc.get("bubble"), dict) else None,
             "transition": sc.get("transition", "cut"), "seed": s["seed"] + i, **s["notes"][i]}
 
 def timeline(s):
@@ -246,16 +250,22 @@ def shoot(s):
                             json.dump({"lead": spec.get("lead", 0), "qa": qa}, f, ensure_ascii=False)
                         ff = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "image2pipe", "-framerate", str(FPS), "-i", "-",
                                                "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p", "-r", str(FPS),
-                                               "-f", "mp4", out + ".part"], stdin=subprocess.PIPE)
+                                               "-f", "mp4", out + ".part"], stdin=subprocess.PIPE, stderr=subprocess.PIPE)
                         for k in range(spec["frames"]):
                             data = page.evaluate("k => window.stage.frame(k)", k)
                             ff.stdin.write(base64.b64decode(data.split(",", 1)[1]))
                         ff.stdin.close()
-                        if ff.wait() == 0:
-                            os.replace(out + ".part", out)
-                            print(f"দৃশ্য {os.path.basename(out)}: {spec['frames']} ফ্রেম, {time.time() - started:.0f}s")
+                        code = ff.wait()
+                        err = (ff.stderr.read() or b"").decode("utf-8", "replace").strip()
+                        if code != 0:
+                            raise RuntimeError(f"ffmpeg exit {code}: {err[-500:]}")
+                        os.replace(out + ".part", out)
+                        print(f"দৃশ্য {os.path.basename(out)}: {spec['frames']} ফ্রেম, {time.time() - started:.0f}s")
                     except Exception as e:
-                        print("দৃশ্য শ্যুট ব্যর্থ:", type(e).__name__, str(e)[:200], errors[:2])
+                        detail = "; ".join(errors[-3:])
+                        print("দৃশ্য শ্যুট ব্যর্থ:", type(e).__name__, str(e)[:400], detail)
+                        with open(out + ".error.json", "w", encoding="utf-8") as ef:
+                            json.dump({"error": type(e).__name__, "message": str(e), "page_errors": errors}, ef, ensure_ascii=False, indent=2)
                         if ff:
                             ff.kill()
                     finally:

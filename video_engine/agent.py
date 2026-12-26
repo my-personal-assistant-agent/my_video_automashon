@@ -91,8 +91,10 @@ def validate_toon(plan):
     nat = bool(plan.get("natok"))                      # নাটক: দৃশ্য ছাঁটা চলবে না, সংখ্যাও ছোট হতে পারে
     scenes = [s for s in plan["scenes"] if s.get("narration_bn")][:(90 if nat else 14)]
     assert len(scenes) >= (2 if nat else 5), "খুব কম দৃশ্য"
+    narrator_only = os.environ.get("VOICE_MODE", "narrator").lower() == "narrator"
     for s in scenes:
-        s["speaker"] = s.get("speaker") if s.get("speaker") in ids else "narrator"
+        original_speaker = s.get("speaker")
+        s["speaker"] = "narrator" if narrator_only else (original_speaker if original_speaker in ids else "narrator")
         shot = [c for c in s.get("shot", []) if c in ids][:3]
         s["shot"] = shot or ([s["speaker"]] if s["speaker"] in ids else ids[:1])
         s["visual"] = str(s.get("visual", ""))[:80]
@@ -101,6 +103,7 @@ def validate_toon(plan):
 def validate(plan):
     assert plan.get("title") and isinstance(plan.get("scenes"), list)
     plan["format"] = "cutout"
+    plan["voice_mode"] = "narrator" if os.environ.get("VOICE_MODE", "narrator").lower() == "narrator" else "dialogue"
     plan["mood"] = plan.get("mood") if plan.get("mood") in MOODS else "story"
     plan["narrator"] = plan.get("narrator") if plan.get("narrator") in ("female", "male") else "female"
     plan["music_intensity"] = plan.get("music_intensity") if plan.get("music_intensity") in ("soft", "medium") else "soft"
@@ -134,6 +137,13 @@ def validate(plan):
         except (TypeError, ValueError):
             s["intensity"], s["pause_after"] = 0.5, 0.35
         s["emphasis"] = [w for w in s.get("emphasis", []) if w in s["narration_bn"]][:2]
+        bubble = s.get("bubble") if isinstance(s.get("bubble"), dict) else None
+        if bubble:
+            actor = bubble.get("actor")
+            text = " ".join(str(bubble.get("text") or "").split())
+            s["bubble"] = {"actor": actor if actor in ids else (s["shot"][0] if s["shot"] else ids[0]), "text": text[:90]} if text else None
+        else:
+            s["bubble"] = None
     plan["scenes"] = scenes
     plan["hashtags"] = [str(t) for t in plan.get("hashtags", [])][:10]
     plan["lines"] = [s["narration_bn"] for s in scenes]
