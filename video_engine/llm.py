@@ -50,7 +50,7 @@ def _llm_raw(model, body):
             print(f"Gemini সবাই ব্যস্ত, {rnd * 20} সেকেন্ড অপেক্ষা করে আবার চেষ্টা")
             time.sleep(rnd * 20)
         for m in _models(model):
-              for n, key in enumerate(keys[:2]):          # প্রতি মডেলে সর্বোচ্চ ২ চেষ্টা
+              for n, key in enumerate(keys[:3]):          # প্রতি মডেলে তিনটি Gemini key ঘুরিয়ে চেষ্টা
                   if time.time() - started > int(E("GEMINI_CALL_BUDGET") or 300):
                       raise RuntimeError(f"Gemini সময়সীমা পেরিয়েছে ({error}; চেষ্টা: {tried})")
                   _wait_slot()

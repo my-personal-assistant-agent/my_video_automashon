@@ -134,10 +134,12 @@ def _split_full_voice(full_path, texts, folder, cache_key):
         length = total - start if i == len(weights) - 1 else total * weight / weight_sum
         path = os.path.join(folder, f"aud_scene_{i}_{cache_key}.mp3")
         if not os.path.exists(path):
+            # শেষ extension অবশ্যই .mp3 রাখতে হবে; শুধু .part হলে FFmpeg muxer format বুঝতে পারে না।
+            temp = path + ".part.mp3"
             _ffmpeg = ["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{start:.4f}", "-i", full_path,
-                       "-t", f"{max(length, 0.01):.4f}", "-ac", "1", "-ar", "48000", "-c:a", "libmp3lame", path + ".part"]
+                       "-t", f"{max(length, 0.01):.4f}", "-ac", "1", "-ar", "48000", "-c:a", "libmp3lame", "-f", "mp3", temp]
             subprocess.run(_ffmpeg, check=True)
-            os.replace(path + ".part", path)
+            os.replace(temp, path)
         paths.append(path)
         start += length
     return paths
