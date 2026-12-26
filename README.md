@@ -1,4 +1,4 @@
-# বাংলা শর্টস ভিডিও ইঞ্জিন (v21)
+# বাংলা শর্টস ভিডিও ইঞ্জিন (v24)
 
 একটাই ভিডিও ব্যবস্থা: ছবির চরিত্র/ব্যাকগ্রাউন্ড → PixiJS অ্যানিমেশন → mp4। সব এজেন্ট LangGraph `StateGraph` (ReAct নয়)।
 
@@ -7,9 +7,9 @@ video_engine/
   director_graph.py     পরিচালক গ্রাফ (প্রবেশপথ)
   asset_processing.py   গ্রাফ: source → cut_background → crop_resize → pose → segment → rig → sprite_sheet → export
   video_shuter.py       গ্রাফ: direct → timeline → shoot → verify
-  data_manager.py       গ্রাফ: HF থেকে সব ডেটা আনা (শুরুতে), দরকারি ডেটা সেভ (শেষে)
-  researcher.py         গ্রাফ: own_videos → public_viral → study → profile (শুধু বিকেল ৪টা)
-  analyst.py            গ্রাফ: load → sort_own → sort_public → brief
+  data_manager.py       learning workflow-এর data storage helper
+  researcher.py         learning workflow: own_videos → public_viral → study → profile
+  analyst.py             learning workflow: load → sort_own → sort_public → brief
   writer.py             গ্রাফ: outline → dialogue → check (Groq gpt-oss-120b)
   stage.js              PixiJS মঞ্চ (video_shuter চালায়)
   video_render.py       গ্রাফ: voice_track → join_video → mix_master → finalize
@@ -17,7 +17,10 @@ video_engine/
   agent.py natok.py design.py judge.py compliance.py    পরিকল্পনা ও যাচাই
   assets.py motion.py sfx.py job.py
   tools/                আপলোড, রিপোর্ট, মিউজিক, কণ্ঠ, ছবি, HF
-  learning/             লার্নিং লুপ
+learning_pipeline/      আলাদা learning producer: retention + versioned publish
+.github/workflows/
+  learning.yml          research/analysis/cleanup/knowledge publish
+  trigger_render.yml    শুধু video production/consumer
 ```
 
 ## চালানো
@@ -25,9 +28,10 @@ video_engine/
 লাগে: ffmpeg, Noto Bengali ফন্ট, Playwright Chromium। PixiJS প্রথমবার jsDelivr থেকে `vendor/`-এ নামে (বা `PIXI_JS=/path/pixi.min.js`)।
 
 ## কাজের ভাগ
-- বিকেল ৪টা: data_manager (আনা) → researcher → ফল যাচাই → analyst → data_manager (সেভ)
-- রাত ৮টা: data_manager → writer (natok/ এ নিজের নাটক থাকলে সেটাই) → asset_processing (রিগ) → video_shuter → video_render → judge → আপলোড → data_manager
-- হাতে চালানো: `MODE=research FORCE_RESEARCH=1 bash run.sh`
+- বিকেল ৪টা: `learning_pipeline.run` HF data pull → researcher → analyst → duplicate/low-value cleanup → `knowledge/manifest.json`, `knowledge/brief.json`, `knowledge/knowledge.json` এবং skills publish।
+- রাত ৮টা: `video_engine` সর্বশেষ valid knowledge/skills read-only ভাবে নেয় → writer → asset_processing → PixiJS → video_render → judge → upload। Production learning data pull/push বা skill mutation করে না।
+- Learning ব্যর্থ হলে আগের `last-known-good` snapshot এবং repo-র seed playbook/skills ব্যবহার করা হয়।
+- হাতে learning চালানো: `PYTHONPATH=video_engine python -m learning_pipeline.run`
 
 ## LLM
 - কণ্ঠ (TTS), অডিও/ভিডিও শোনা-দেখা: শুধু Gemini (কণ্ঠে edge-tts বিকল্প আছে)।
@@ -37,7 +41,7 @@ video_engine/
 ## অন্যান্য
 - নিজের ছবি: `video_engine/assets/characters|backgrounds|props/`
 - নাটক: `natok/`, স্কিল: `skill/` (HF dataset)
-- শুধু লার্নিং লুপ: `cd video_engine && python -m learning.loop`
+- পুরনো embedded learning modules compatibility-এর জন্য রাখা আছে; schedule চালু হয় শুধু `learning_pipeline/` থেকে।
 
 ## দৃশ্যের ভেতরে কাজ (world ও interaction)
 - scene_planner (একবার LLM) → timeline/timeline_validator.py (যাচাই, continuity) → stage.js (deterministic)
@@ -46,7 +50,6 @@ video_engine/
 - স্কিল: HF dataset-এর `skills/` (প্রথম রানে skill_seeds/ থেকে তৈরি; আপনার বদল চাপা পড়ে না)
 - ছবির উৎস/লাইসেন্স: HF `data/assets/`; ভিডিও যাচাই: job/qa_report.json
 - পরীক্ষা: `cd video_engine && python -m unittest discover -s tests -t .`
-- ডেমো দৃশ্য: `python -m tests.demo_scene demo_out`
 
 ## v24
 - puppet.py: নতুন চরিত্র কোডে আঁকা হয় (সামনে, পাশে, পেছনে)। ভাণ্ডারে নিজের ছবি থাকলে সেটাই ব্যবহার হয় (শুধু সামনের দিক)।

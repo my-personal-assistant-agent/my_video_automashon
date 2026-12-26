@@ -1,2 +1,0 @@
-file '/home/ubuntu/video_engine_v24/demo_out/voice_0.wav'
-file '/home/ubuntu/video_engine_v24/demo_out/voice_1.wav'

@@ -1,13 +1,12 @@
 name: Bangla Shorts Pipeline
 on:
   schedule:
-    - cron: "0 10 * * *"   # বিকেল ৪টা: রিসার্চার, ফল দেখা ও বিশ্লেষণ
-    - cron: "0 14 * * *"   # রাত ৮টা: নতুন ভিডিও
+    - cron: "0 14 * * *"   # বাংলাদেশ সময় রাত ৮টা: শুধু ভিডিও production
   workflow_dispatch:
     inputs:
       mode:
         type: choice
-        options: [new, research]
+        options: [new]
         default: new
 permissions:
   contents: read
@@ -36,20 +35,32 @@ jobs:
             video_engine/vendor
           key: state-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: state-
-      - name: ফাইল যাচাই ও পরীক্ষা (রিপোতে কোনো ফাইল বাদ পড়লে এখানেই ধরা পড়ে)
+      - name: ফাইল যাচাই
         run: |
           missing=0
           while read -r f; do [ -f "video_engine/$f" ] || { echo "::error::ফাইল নেই: video_engine/$f"; missing=1; }; done < video_engine/required_files.txt
           exit $missing
-      - name: ভিডিও বানানো ও আপলোড
+      - name: Learning snapshot availability check
         env:
           APP_ENV: ${{ secrets.APP_ENV }}
-          MODE: ${{ (github.event.schedule == '0 10 * * *' || inputs.mode == 'research') && 'research' || 'new' }}
-          FORCE_RESEARCH: ${{ inputs.mode == 'research' && '1' || '' }}
+        run: |
+          printf '%s\n' "$APP_ENV" | tr -d '\r' > video_engine/.env
+          set -a; . video_engine/.env; set +a
+          python - <<'PY'
+          import os
+          if not os.environ.get("HF_TOKEN") or not os.environ.get("HF_REPO"):
+              print("HF snapshot unavailable; production will use local last-known-good seed")
+          else:
+              print("Production will consume knowledge/manifest.json read-only")
+          PY
+      - name: শুধু ভিডিও বানানো ও আপলোড
+        env:
+          APP_ENV: ${{ secrets.APP_ENV }}
+          MODE: new
         run: |
           printf '%s\n' "$APP_ENV" | tr -d '\r' > video_engine/.env
           bash video_engine/run.sh
-      - name: কাজের অবস্থা সেভ রাখা
+      - name: production state সেভ রাখা
         if: always()
         uses: actions/cache/save@v4
         with:
@@ -61,7 +72,7 @@ jobs:
             video_engine/graph_state.sqlite
             video_engine/vendor
           key: state-${{ github.run_id }}-${{ github.run_attempt }}
-      - name: schedule চালু রাখা (পাবলিক রিপোতে ৬০ দিন নিষ্ক্রিয়তায় বন্ধ হয়)
+      - name: schedule চালু রাখা
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}

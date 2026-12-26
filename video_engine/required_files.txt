@@ -57,7 +57,6 @@ skill_template.json
 skill_template.md
 stage.js
 tests/__init__.py
-tests/demo_scene.py
 tests/test_asset_pipeline.py
 tests/test_render_smoke.py
 tests/test_scene_schema.py

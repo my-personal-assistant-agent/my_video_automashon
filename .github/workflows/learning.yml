@@ -1,0 +1,30 @@
+name: Bangla Learning Pipeline
+on:
+  schedule:
+    - cron: "0 10 * * *"   # বাংলাদেশ সময় বিকেল ৪টা
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: bangla-learning
+  cancel-in-progress: false
+jobs:
+  learn:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Learning dependencies
+        run: |
+          python -m pip install -r video_engine/requirements.txt
+      - name: Run research, analysis, retention and publish
+        env:
+          APP_ENV: ${{ secrets.APP_ENV }}
+          FORCE_RESEARCH: "1"
+        run: |
+          printf '%s\n' "$APP_ENV" | tr -d '\r' > video_engine/.env
+          set -a; . video_engine/.env; set +a
+          PYTHONPATH=video_engine python -m learning_pipeline.run

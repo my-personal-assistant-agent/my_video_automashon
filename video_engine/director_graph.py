@@ -10,17 +10,15 @@ import design, judge, compliance, agent, natok, assets
 import job as p
 from tools import audio_tools as voice
 import asset_processing, video_shuter, video_render
-import data_manager, researcher, analyst, writer, scene_planner, provenance
+import writer, scene_planner, provenance
 from learning import skills
 from qa import render_checks, animation_checks
 from job import duration
 from tools import hf_tools as store
 from learning import knowledge
 from learning import human
-from learning import skills
 from tools.net import safe
 from tools.notify_tools import notify
-from learning import loop
 from tools import upload_tools, music_tools
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -76,7 +74,8 @@ def ingest(s):
     extra = {"owner_directives": directives, "agent_skills": skill_text, "asset_catalog": catalog, "motion_guide": motion.guide(),
              "variety_rule": "Recent videos are listed; this one must differ from them in at least two of: format, "
                              "mood, narrator, art style, music choice, hook type, pacing.",
-             "recent_videos": fps[-6:], "analyst_brief": data_manager.read("data/analysis/brief.json", {})}
+             "recent_videos": fps[-6:],
+             "analyst_brief": store.safe_get("knowledge/brief.json", {}) if store.enabled() else {}}
     return {"titles": titles, "report": report, "fingerprints": fps, "directives": directives,
             "extra": extra, "attempt": 0, "versions": [], "natok": nat or {}}
 
@@ -319,28 +318,15 @@ def run_new():
         if os.path.exists(f):
             os.remove(f)
 
-def research():
-    """বিকেল ৪টা: রিসার্চার → ফল যাচাই → ডেটা সেভ → বিশ্লেষক"""
-    if researcher.run():
-        loop.run()
-        data_manager.push()
-        data_manager.pull()                                # loop HF-এ যা লিখেছে তাসহ
-        analyst.run()
-
 def main():
     failed = False
-    skills.seed()                                          # skills/ HF-এ (যা নেই)
-    data_manager.pull()                                    # শুরুতে সব ডেটা
     try:
         if E("MODE") in ("research", "analyze"):
-            research()
-        else:
-            run_new()
+            raise RuntimeError("Learning আলাদা workflow-এ চলে; production workflow-এ MODE=research নিষিদ্ধ")
+        run_new()
     except Exception as e:
         notify(f"❌ গ্রাফ থেমেছে, পরের রানে এখান থেকে শুরু হবে: {safe(e)}")
         failed = True
-    finally:
-        data_manager.push()                                # শেষে দরকারি ডেটা
     if failed:
         sys.exit(1)
 

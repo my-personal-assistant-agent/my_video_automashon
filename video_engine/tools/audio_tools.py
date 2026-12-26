@@ -118,18 +118,44 @@ def _audio_llm(text, path, voice="female", emotion="neutral", intensity=0.5, eng
                 raise
             print(f"কণ্ঠ ({name}) ব্যর্থ: {type(e).__name__}")
 
+def _audio_duration(path):
+    out = subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                                   "-of", "default=noprint_wrappers=1:nokey=1", path], text=True)
+    return max(float(out.strip()), 0.01)
+
+
+def _split_full_voice(full_path, texts, folder, cache_key):
+    """একটি full narration track-কে text-length অনুপাতে local scene audio-তে ভাগ করে।"""
+    total = _audio_duration(full_path)
+    weights = [max(len(clean(t)), 1) for t in texts]
+    weight_sum = sum(weights)
+    paths, start = [], 0.0
+    for i, weight in enumerate(weights):
+        length = total - start if i == len(weights) - 1 else total * weight / weight_sum
+        path = os.path.join(folder, f"aud_scene_{i}_{cache_key}.mp3")
+        if not os.path.exists(path):
+            _ffmpeg = ["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{start:.4f}", "-i", full_path,
+                       "-t", f"{max(length, 0.01):.4f}", "-ac", "1", "-ar", "48000", "-c:a", "libmp3lame", path + ".part"]
+            subprocess.run(_ffmpeg, check=True)
+            os.replace(path + ".part", path)
+        paths.append(path)
+        start += length
+    return paths
+
+
 def synth_all(plan, folder):
-    """পুরো ভিডিওর কণ্ঠ একই ইঞ্জিনে; Gemini ব্যর্থ হলে সবগুলো edge-tts-এ"""
+    """পুরো narrator script একবারে synthesize করে, পরে local-এ scene audio ভাগ করে।"""
     engines = (["gemini"] if numbered("GEMINI_API_KEY") and E("TTS_ENGINE") != "edge" else []) + ["edge"]
+    texts = [clean(sc.get("speech_bn") or sc["narration_bn"]) for sc in plan["scenes"]]
+    script = "\n\n".join(texts)
+    narrator = plan["narrator"]
+    cache_key = key(narrator, script)
     for engine in engines:
         try:
-            paths = []
-            for sc in plan["scenes"]:
-                name, k, *_ = delivery(sc)
-                path = os.path.join(folder, f"aud_{key(engine, who(sc, plan), sc.get('speech_bn') or sc['narration_bn'], name, k)}.mp3")
-                if not os.path.exists(path):
-                    _audio_llm(sc.get("speech_bn") or sc["narration_bn"], path, who(sc, plan), name, k, engine)
-                paths.append(path)
+            full_path = os.path.join(folder, f"voice_full_{engine}_{cache_key}.mp3")
+            if not os.path.exists(full_path):
+                _audio_llm(script, full_path, narrator, "neutral", 0.7, engine)
+            paths = _split_full_voice(full_path, texts, folder, cache_key)
             return paths, engine
         except Exception as e:
             print(f"কণ্ঠ ({engine}) ব্যর্থ: {type(e).__name__}")

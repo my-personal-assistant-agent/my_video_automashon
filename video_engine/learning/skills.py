@@ -64,7 +64,15 @@ def read(names, limit=3000):
 def load():
     """(মানুষের লেখা মুক্ত পাঠ্য, স্কিলের তালিকা)। ফোল্ডার না থাকলে খালি"""
     if not store.enabled():
-        return "", []
+        text = []
+        try:
+            for name in sorted(os.listdir(SEEDS)):
+                if name.endswith(".md"):
+                    with open(os.path.join(SEEDS, name), encoding="utf-8") as f:
+                        text.append(f.read().strip())
+        except OSError:
+            pass
+        return "\n\n".join(x for x in text if x), []
     text, items = [], []
     for path, _ in store.list_dir(DIR):
         try:
