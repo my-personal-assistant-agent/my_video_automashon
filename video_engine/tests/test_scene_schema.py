@@ -38,5 +38,15 @@ class SceneTests(unittest.TestCase):
         self.assertEqual(r["errors"], [])
         self.assertIsNone(r["state"]["actors"]["a"]["holding"])
 
+class StrictTests(unittest.TestCase):
+    def test_missing_action_fails(self):
+        from qa import animation_checks as ac
+        tl = build([{"actor": "a", "type": "open_door", "target": "d"}])["timeline"]
+        still = {"t": 0, "k": 0, "objects": {"d": {"state": "closed"}}, "actors": [{"id": "a", "h": 500, "action": "idle", "walk": 0, "sit": 0,
+                 "alpha": 1, "foot_gap": 0, "speaking": False, "x": 500, "v": .8}]}
+        q = ac.check([still], tl)
+        self.assertEqual((q["actions_done"], q["object_states"]), ("fail", "fail"))
+        self.assertTrue(ac.failed(q))
+
 if __name__ == "__main__":
     unittest.main()

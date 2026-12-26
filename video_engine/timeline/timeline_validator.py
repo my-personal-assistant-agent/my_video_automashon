@@ -17,7 +17,8 @@ PRESETS = _load("camera/shot_presets.json")
 WORLD = _load("world/walkable_areas.json")
 SCHEMA = _load("timeline/scene_schema.json")
 PLACE_U = {"door": {"left": .22, "center": .34, "right": .48}, "chair": {"left": .2, "center": .5, "right": .8},
-           "table": {"left": .24, "center": .42, "right": .72}}
+           "table": {"left": .24, "center": .42, "right": .72},
+           "plant": {"left": .12, "center": .5, "right": .86}}
 
 def check_schema(value, schema=SCHEMA, at="scene"):
     """JSON Schema-র যে অংশ আমরা ব্যবহার করি: type, required, properties, items, enum, minimum"""
@@ -80,11 +81,12 @@ def build(actions, objects, actors, speaker, speech, bg, angle_k=1.0, state=None
         old = state["actors"].get(a["id"])
         live[a["id"]] = {"u": a["x"], "v": ground, "sitting": False, "hidden": False, "holding": None, **(old or {}),
                          "k": count_k * a.get("tall", 1.0)}
-    for p in live.values():                                    # টেবিলের ভেতর থেকে শুরু নয়
-        for o in world.values():
-            half = TYPES[o["type"]].get("footprint", [0])[0] * unit_u / 2
-            if o["type"] == "table" and not p["hidden"] and abs(p["u"] - o["u"]) < half + .03:
-                p["u"] = round(min(max(o["u"] + o["side"] * (half + .08 * unit_u), area["u"][0]), area["u"][1]), 4)
+    solid = [(o["u"], TYPES[o["type"]]["footprint"][0] * unit_u / 2 + .03) for o in world.values() if o["type"] in ("table", "chair")]
+    for p in live.values():                                    # আসবাবের ভেতর থেকে শুরু নয়: কাছের ফাঁকা জায়গা
+        if p["hidden"] or p["sitting"]:
+            continue
+        spots = [p["u"]] + [p["u"] + sign * k * .02 for k in range(1, 40) for sign in (1, -1)]
+        p["u"] = next((round(u, 4) for u in spots if area["u"][0] <= u <= area["u"][1] and all(abs(u - c) >= h for c, h in solid)), p["u"])
     start = copy.deepcopy(live)
     out = {aid: [] for aid in live}
     events, clock, lead, cues = [], 0.0, None, []
@@ -110,8 +112,18 @@ def build(actions, objects, actors, speaker, speech, bg, angle_k=1.0, state=None
         clock += dur
         return row
 
+    def stand_at_door(obj):
+        return [obj["u"], round(obj["v"] + .02, 4)]
+
     def go(who, to, dur=None, free=False):
         p = live[who]
+        gap = .22 * unit_u                                    # দুজন একই জায়গায় দাঁড়াবে না: অন্যজন আগে সরে
+        for other, q in live.items():
+            if other != who and not q["hidden"] and not q["sitting"] and not free and abs(q["u"] - to[0]) < gap and abs(q["v"] - to[1]) < .03:
+                side = 1 if to[0] + gap * 1.2 <= area["u"][1] else -1
+                aside = [clamp_u(to[0] + side * gap * 1.2), q["v"]]
+                add(other, "walk_to", .7, to=aside)
+                q["u"], q["v"] = aside
         dist = abs(to[0] - p["u"]) + abs(to[1] - p["v"]) * 4
         if dist < .02:
             return
@@ -176,15 +188,16 @@ def build(actions, objects, actors, speaker, speech, bg, angle_k=1.0, state=None
             point = next(iter(TYPES[obj["type"]]["points"]))
             add(who, typ, dur, object=target, point=point, arm=arm_for(who, obj["u"]))
         elif typ == "enter_room":
-            add(who, typ, dur, to=[obj["u"], round(obj["v"] + .004, 4)], free=True)
-            p.update(u=obj["u"], v=round(obj["v"] + .004, 4), hidden=True)
+            go(who, stand_at_door(obj))
+            add(who, typ, dur, object=target, to=[obj["u"], round(obj["v"] - .008, 4)], free=True)
+            p.update(u=obj["u"], v=round(obj["v"] - .008, 4), hidden=True, door=target)
         elif typ == "exit_room":
             if not p["hidden"]:                                                # দৃশ্যের শুরুতেই ঘরের ভেতরে
-                p.update(u=obj["u"], v=round(obj["v"] + .004, 4), hidden=True)
-                start[who].update(u=p["u"], v=p["v"], hidden=True)
+                p.update(u=obj["u"], v=round(obj["v"] - .008, 4), hidden=True, door=target)
+                start[who].update(u=p["u"], v=p["v"], hidden=True, door=target)
             to = stand(obj, who, typ)
-            add(who, typ, dur, to=to, free=True)
-            p.update(u=to[0], v=to[1], hidden=False)
+            add(who, typ, dur, object=target, to=to, free=True)
+            p.update(u=to[0], v=to[1], hidden=False, door=None)
         elif typ == "sit_down":
             to = [clamp_u(obj["u"]), round(obj["v"] + .006, 4)]
             row = add(who, typ, dur, to=to, free=True)
@@ -219,6 +232,9 @@ def build(actions, objects, actors, speaker, speech, bg, angle_k=1.0, state=None
     elif lead is None:
         lead = clock if speaker == "narrator" else 0.0
     duration = max(clock, lead + speech)
+    if lead > 6 or duration - lead - speech > 5:
+        return {"timeline": None, "lead": 0.0, "duration": speech, "state": state,
+                "errors": [f"কথার আগে ({lead:.1f}s) বা পরে ({duration - lead - speech:.1f}s) action অনেক লম্বা; কিছু action অন্য দৃশ্যে দিন"]}
 
     # ক্যামেরা: কেউ নড়লে তাকে follow, কথা শুরু হলে বক্তার medium
     mover = next((aid for aid, rows in out.items() if any(r.get("to") for r in rows)), None)
@@ -231,8 +247,8 @@ def build(actions, objects, actors, speaker, speech, bg, angle_k=1.0, state=None
         "area": area, "poses": POSES, "types": TYPES, "presets": PRESETS, "events": events, "camera": cues,
         "objects": list(start_world.values()),
         "obstacles": [{"u": o["u"], "v": o["v"], "w": round(TYPES[o["type"]]["footprint"][0] * unit_u, 4), "d": TYPES[o["type"]]["footprint"][1]}
-                      for o in start_world.values() if o["type"] == "table"],
-        "actors": [{"id": aid, "u": s["u"], "v": s["v"], "sitting": s["sitting"], "hidden": s["hidden"], "holding": s["holding"],
+                      for o in start_world.values() if o["type"] in ("table", "chair")],
+        "actors": [{"id": aid, "u": s["u"], "v": s["v"], "sitting": s["sitting"], "hidden": s["hidden"], "holding": s["holding"], "door": s.get("door"),
                     "actions": out[aid]} for aid, s in start.items()],
     }
     return {"timeline": timeline, "lead": round(lead, 3), "duration": round(duration, 3), "errors": [], "state": state}

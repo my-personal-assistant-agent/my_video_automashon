@@ -4,6 +4,7 @@
   const NU = 41, NV = 9;
   function plan(from, to, obstacles, area, r = 0) {
     const C = V.collision;
+    obstacles = obstacles.filter(o => !C.blocked(...from, [o], r) && !C.blocked(...to, [o], r));     // শুরু/গন্তব্য যার ভেতরে
     if (C.clear(from, to, obstacles, r)) return [from, to];
     const [u0, u1] = area.u, [v0, v1] = area.v;
     const pt = (i, j) => [u0 + (u1 - u0) * i / (NU - 1), v0 + (v1 - v0) * j / (NV - 1)];
@@ -36,7 +37,7 @@
         }
       }
     }
-    return [from, to];               // পথ নেই: সোজা (QA ধরে ফেলবে)
+    return null;                     // পথ নেই: সোজা হেঁটে ভেদ করা নয়, QA ব্যর্থ করবে
   }
   function along(path, f) {          // পথের f (0..1) অংশের বিন্দু
     const len = path.slice(1).map((p, i) => Math.hypot(p[0] - path[i][0], (p[1] - path[i][1]) * 4));

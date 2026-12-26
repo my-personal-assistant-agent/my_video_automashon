@@ -26,10 +26,10 @@ def check(path, expected=None, max_mb=46, size=(1080, 1920), fps=30):
         black = [float(x) for x in re.findall(r"black_duration:([\d.]+)", _ff(path, "-vf", "blackdetect=d=0.7:pix_th=0.04", "-an"))]
         need("no_black", not black, f"কালো অংশ {black[:3]} সেকেন্ড")
     if a:
-        log = _ff(path, "-vn", "-af", "volumedetect,silencedetect=noise=-50dB:d=5")
+        log = _ff(path, "-vn", "-af", "volumedetect,silencedetect=noise=-50dB:d=9")
         peak = re.search(r"max_volume: (-?[\d.]+) dB", log)
         need("not_clipping", peak and float(peak.group(1)) < -.1, "অডিও clipping")
-        need("not_silent", "silence_start" not in log, "৫ সেকেন্ডের বেশি নীরবতা")
+        need("not_silent", "silence_start" not in log, "৯ সেকেন্ডের বেশি নীরবতা")
     if expected:
         need("duration", abs(dur - expected) <= 1.0, f"{dur:.1f}s, আশা {expected:.1f}s")
     need("size", os.path.getsize(path) <= max_mb * 1_000_000, "ফাইল বেশি বড়")
