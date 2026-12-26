@@ -1,14 +1,16 @@
-"""এজেন্টের স্কিল: HF dataset-এর skill/ ফোল্ডার।
-- skill/skill.md  : আপনার লেখা নোট (মুক্ত লেখা)। এজেন্ট শুধু <!-- AGENT:START --> ... <!-- AGENT:END --> অংশটুকু লেখে, বাকিটা কখনো ছোঁয় না।
-- skill/skill.json: স্কিলের তালিকা। "source": "human" গুলো আপনার (এজেন্ট বদলায় না), "source": "agent" গুলো এজেন্ট ভিডিও দেখে বানায়/মার্জ করে।
-- skill/ ফোল্ডারে আরও যেকোনো .md/.json দিলে সেগুলোও আপনার স্কিল হিসেবে পড়া হয়।
+"""এজেন্টের স্কিল: HF dataset-এর skills/ ফোল্ডার (ডেটা ম্যানেজার নামায়, এজেন্টরা লোকাল কপি থেকে পড়ে)।
+- skills/skill.md  : আপনার লেখা নোট (মুক্ত লেখা)। এজেন্ট শুধু <!-- AGENT:START --> ... <!-- AGENT:END --> অংশটুকু লেখে, বাকিটা কখনো ছোঁয় না।
+- skills/skill.json: স্কিলের তালিকা। "source": "human" গুলো আপনার (এজেন্ট বদলায় না), "source": "agent" গুলো এজেন্ট ভিডিও দেখে বানায়/মার্জ করে।
+- skills/ ফোল্ডারে আরও যেকোনো .md/.json দিলে সেগুলোও আপনার স্কিল হিসেবে পড়া হয়।
 স্কিল = পরিচালকের কাজের কৌশল (কখন কী করব, কী এড়াব)। স্ক্রিপ্ট/কপি নয়।"""
-import re, json, datetime
+import os, re, json, datetime
 from tools import hf_tools as store
 from llm import _llm
 from tools.net import safe
 
-DIR, MD, JS = "skill/", "skill/skill.md", "skill/skill.json"
+DIR, MD, JS = "skills/", "skills/skill.md", "skills/skill.json"
+OLD = "skill/"                       # আগের ফোল্ডার: প্রথমবার skills/-এ কপি হয়
+SEEDS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "skill_seeds")
 A0, A1 = "<!-- AGENT:START -->", "<!-- AGENT:END -->"
 MAX_AGENT = 30
 
@@ -29,6 +31,35 @@ def _items_from(obj, source):
         elif isinstance(r, str) and r.strip():
             out.append({"title": r.strip()[:80], "do": [r.strip()], "source": source})
     return out
+
+def seed():
+    """HF-এ skills/ তৈরি: আগে পুরোনো skill/ কপি, তারপর repo-র skill_seeds/-এর যে ফাইল নেই শুধু সেগুলো। আপনার বদল কখনো চাপা পড়ে না"""
+    if not store.enabled():
+        return
+    try:
+        have = {p for p, _ in store.list_dir(DIR)}
+        for path, _ in store.list_dir(OLD):
+            if path.endswith((".md", ".json")) and DIR + path[len(OLD):] not in have:
+                store.put_text(DIR + path[len(OLD):], store.get_text(path))
+                have.add(DIR + path[len(OLD):])
+        for name in sorted(os.listdir(SEEDS)):
+            if DIR + name not in have:
+                with open(os.path.join(SEEDS, name), encoding="utf-8") as f:
+                    store.put_text(DIR + name, f.read())
+    except Exception as e:
+        print("স্কিল HF-এ রাখা যায়নি:", safe(e))
+
+def read(names, limit=3000):
+    """নামানো কপি (hf_cache/skills/) থেকে; না থাকলে repo-র seed"""
+    import data_manager
+    out, share = [], limit // max(len(names), 1)
+    for n in names:
+        for path in (data_manager.path(f"skills/{n}.md"), os.path.join(SEEDS, n + ".md")):
+            if os.path.exists(path):
+                with open(path, encoding="utf-8") as f:
+                    out.append(f.read()[:share])
+                break
+    return "\n".join(out)
 
 def load():
     """(মানুষের লেখা মুক্ত পাঠ্য, স্কিলের তালিকা)। ফোল্ডার না থাকলে খালি"""
