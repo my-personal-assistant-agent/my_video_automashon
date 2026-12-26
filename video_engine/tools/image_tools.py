@@ -43,6 +43,8 @@ def generate_image(text, seed, path, size=(1080, 1920)):
             fn()
             with Image.open(path) as im:
                 ImageOps.fit(im.convert("RGB"), size, Image.LANCZOS).save(path, "PNG")
+            import provenance
+            provenance.record(path, "generated", "generated", prompt=text, provider=name, seed=seed)
             return name
         except Exception as e:
             print(f"ছবি: {name} ব্যর্থ ({type(e).__name__})")
@@ -87,7 +89,7 @@ def find_png(queries, wanted, kind, out_path):
             rows = search_png(q)
             if rows:
                 break
-        parts, cands = [], []
+        parts, cands, picked = [], [], []
         for row in rows:
             if len(cands) == 4:
                 break
@@ -103,6 +105,7 @@ def find_png(queries, wanted, kind, out_path):
                 temps.append(tmp + ".jpg")
                 parts += [{"text": f"Candidate {len(cands)}"}, image_part(tmp + ".jpg")]
                 cands.append(tmp)
+                picked.append(row)
             except Exception as e:
                 print("PNG নামেনি:", type(e).__name__)
         if not cands:
@@ -116,6 +119,9 @@ def find_png(queries, wanted, kind, out_path):
         if not isinstance(i, int) or not 0 <= i < len(cands):
             return False
         os.replace(cands[i], out_path)
+        import provenance
+        row = picked[i]
+        provenance.record(out_path, "openverse", row.get("license"), source_url=row.get("foreign_landing_url"), creator=row.get("creator"))
         return True
     except Exception as e:
         print("অনলাইন PNG খোঁজা হয়নি:", safe(e))
