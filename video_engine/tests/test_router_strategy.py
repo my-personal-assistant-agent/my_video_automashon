@@ -190,3 +190,22 @@ class NarratorActionTests(unittest.TestCase):
                      {"w": 768, "h": 1344, "ground": .84, "person": .38})
         self.assertEqual(r["errors"], [])
         self.assertEqual(r["lead"], 0.0)
+
+class GroqRoutingTests(unittest.TestCase):
+    def run_llm(self, env, groq=lambda *a: '{"by": "groq"}', **kw):
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "k", **env}, clear=True), \
+                mock.patch.object(llm, "_grok", groq), \
+                mock.patch.object(llm, "_gemini_text", lambda *a: '{"by": "gemini"}'):
+            return llm._llm("hello", **kw)["by"]
+
+    def test_either_spelling_and_task_routing(self):
+        self.assertEqual(self.run_llm({"GROQ_API_KEY": "gsk_x"}), "groq")
+        self.assertEqual(self.run_llm({"GROK_API_KEY": "gsk_x"}), "groq")
+        self.assertEqual(self.run_llm({"GROQ_API_KEY": "gsk_x"}, model="big"), "gemini")
+        self.assertEqual(self.run_llm({"GROQ_API_KEY": "gsk_x", "GROQ_FIRST": "0"}), "gemini")
+        self.assertEqual(self.run_llm({}), "gemini")
+
+    def test_groq_failure_falls_back(self):
+        def broken(*a):
+            raise RuntimeError("HTTP 429")
+        self.assertEqual(self.run_llm({"GROQ_API_KEY": "gsk_x"}, groq=broken), "gemini")

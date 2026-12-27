@@ -157,7 +157,8 @@ _g_sent = collections.deque()      # (সময়, টোকেন)
 _g_turn = 0
 
 def grok_keys():
-    return [k for k, in numbered("GROK_API_KEY")][:3]
+    found = [k for name in ("GROK_API_KEY", "GROQ_API_KEY") for k, in numbered(name)]     # দুই বানানই চলে
+    return list(dict.fromkeys(found))[:3]
 
 def _grok_cfg(key):
     if key.startswith("gsk_"):     # Groq: ফ্রি প্ল্যানে প্রতি মিনিটে টোকেন-সীমাও আছে
@@ -269,8 +270,12 @@ def _llm(prompt, parts=None, model=None, as_json=True):
     mode = (E("LLM_PROVIDER") or "auto").lower()
     fits, why = grok_fits(prompt, parts)
     has_gemini = bool(numbered("GEMINI_API_KEY"))
+    # Groq (gsk_) থাকলে সাধারণ লেখার কাজ আগে সেখানে: Gemini-র কোটা ছবি/অডিও/ভিডিও ও কঠিন কাজের জন্য বাঁচে।
+    # নির্দিষ্ট মডেল চাওয়া বা ছবিসহ অনুরোধ আগের মতো Gemini-তে। বন্ধ করতে GROQ_FIRST=0
+    groq_first = (mode == "auto" and fits and model is None and not parts and E("GROQ_FIRST") != "0"
+                  and all(k.startswith("gsk_") for k in grok_keys()))
     plan = []                                      # (কে, Gemini-তে সর্বোচ্চ অপেক্ষা)
-    if mode == "grok" and fits:
+    if (mode == "grok" or groq_first) and fits:
         plan.append(("grok", None))
     if has_gemini:
         plan.append(("gemini", 15 if fits and mode == "auto" else None))
@@ -286,7 +291,10 @@ def _llm(prompt, parts=None, model=None, as_json=True):
             try:
                 text = (_gemini_text(prompt, parts, model, as_json, max_wait) if who == "gemini"
                         else _grok(prompt, parts, as_json))
-                return _parse_json(text) if as_json else text
+                result = _parse_json(text) if as_json else text
+                if who == "grok":
+                    print("LLM: Groq/Grok উত্তর দিল")
+                return result
             except (RuntimeError, ValueError, KeyError, IndexError, TypeError) as e:
                 errors.append(f"{who}: {e}")
                 print("LLM:", errors[-1][:200])
