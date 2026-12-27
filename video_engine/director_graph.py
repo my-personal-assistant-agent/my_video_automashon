@@ -10,7 +10,7 @@ import design, judge, compliance, agent, natok, assets
 import job as p
 from tools import audio_tools as voice
 import asset_processing, video_shuter, video_render
-import writer, scene_planner, provenance
+import writer, scene_planner, provenance, memory
 from explainer import writer as explainer_writer, render as explainer_render, animator
 from learning import skills
 from qa import render_checks, animation_checks
@@ -68,11 +68,13 @@ def ingest(s):
         print("ছবি-ভাণ্ডার পড়া যায়নি:", safe(e))
     nat = None
     try:
-        nat = natok.take()                                 # natok/ ফোল্ডারে অব্যবহৃত নাটক থাকলে সেটাই হুবহু
+        if E("VIDEO_STYLE", "explainer").lower() == "natok":   # নাটকের ফাইল শুধু নাটক-মোডে নেওয়া হয়
+            nat = natok.take()
         if nat:
             print("নাটক পাওয়া গেছে:", nat["name"])
     except Exception as e:
         print("natok/ পড়া যায়নি:", safe(e))
+    titles += memory.past()                                 # ব্যর্থ/আটকে রাখা চেষ্টাও মনে থাকে
     extra = {"owner_directives": directives, "agent_skills": skill_text, "asset_catalog": catalog, "motion_guide": motion.guide(),
              "variety_rule": "Recent videos are listed; this one must differ from them in at least two of: format, "
                              "mood, narrator, art style, music choice, hook type, pacing.",
@@ -91,6 +93,9 @@ def decide(s):
         plan = natok.build_plan(s["natok"])                # সংলাপ অপরিবর্তিত; প্রুফরিড/পুনর্লিখন নেই
     elif E("VIDEO_STYLE", "explainer").lower() == "explainer":
         plan = agent.proofread(explainer_writer.write(s["titles"], s["extra"]))
+        plan["art_style"], plan["music"], plan["ambience"] = "motion_graphics", {"choice": "none"}, None
+        if E("BG_MUSIC") == "1":
+            plan["music"] = {"choice": "synth"}
     else:
         plan = None
         if writer.available():                             # নাট্যকার (Groq); ব্যর্থ হলে পরিচালক নিজে লেখে
@@ -99,14 +104,18 @@ def decide(s):
             except Exception as e:
                 print("নাট্যকার ব্যর্থ:", safe(e))
         plan = agent.proofread(plan or agent.make_plan(s["titles"], s["report"], s["extra"]))
-    plan = design.decide(plan, s["fingerprints"], s["directives"])
+    explainer = plan.get("format") == "explainer"
+    if not explainer:
+        plan = design.decide(plan, s["fingerprints"], s["directives"])
     if E("VOICE_MODE", "narrator").lower() == "narrator":
         plan["voice_mode"] = "narrator"
         for scene in plan.get("scenes", []):
             scene["speaker"] = "narrator"
             scene["speech_bn"] = scene.get("speech_bn") or scene.get("narration_bn", "")
-    plan = music_tools.fetch(plan, p.JOB)
-    plan = music_tools.fetch_ambience(plan, p.JOB)
+    if not explainer:
+        plan = music_tools.fetch(plan, p.JOB)
+        plan = music_tools.fetch_ambience(plan, p.JOB)
+    memory.add(plan["title"], (plan.get("brief") or {}).get("topic"))
     with open(p.HISTORY, "w", encoding="utf-8") as f:
         json.dump(p.past_titles() + [plan["title"]], f, ensure_ascii=False)
     return {"plan": plan, "seed": random.randint(1, 10**6)}
@@ -114,6 +123,8 @@ def decide(s):
 def explain_render(s):
     """এক্সপ্লেইনার: ছবি জোগাড় বা চরিত্র লাগে না; কণ্ঠ → অ্যানিমেশন → mp4"""
     plan = s["plan"]
+    if E("BG_MUSIC") != "1":                        # বিচারক মিউজিক চাইলেও মালিকের ইচ্ছা ছাড়া শুধু কণ্ঠ
+        plan["music"], plan["ambience"] = {"choice": "none"}, None
     auds, _ = voice.synth_all(plan, p.JOB)
     specs = [explainer_render.build_spec(sc, i, duration(a), s["seed"]) for i, (sc, a) in enumerate(zip(plan["scenes"], auds))]
     animator.fill(specs, plan["lines"], p.JOB)                              # দরকার হলে এজেন্টের নিজের আঁকা অ্যানিমেশন
@@ -317,7 +328,7 @@ def run_new():
     """আগের অসমাপ্ত থ্রেড থাকলে সেখান থেকে, নইলে নতুন; একই থ্রেডে ৩ বারের বেশি ঢুকবে না"""
     from langgraph.checkpoint.sqlite import SqliteSaver
     info = json.load(open(THREAD)) if os.path.exists(THREAD) else None
-    if info and info.get("v") != 21:            # পুরোনো রেন্ডার ব্যবস্থার অসমাপ্ত কাজ চলবে না
+    if info and info.get("v") != 28:            # পুরোনো রেন্ডার ব্যবস্থার অসমাপ্ত কাজ চলবে না
         for f in (CHECKPOINT, THREAD):
             if os.path.exists(f):
                 os.remove(f)
@@ -331,7 +342,7 @@ def run_new():
         shutil.rmtree(p.JOB, ignore_errors=True)
         info = None
     resume = info is not None
-    info = info or {"id": uuid.uuid4().hex, "tries": 0, "v": 21}
+    info = info or {"id": uuid.uuid4().hex, "tries": 0, "v": 28}
     info["tries"] += 1
     with open(THREAD, "w") as f:
         json.dump(info, f)

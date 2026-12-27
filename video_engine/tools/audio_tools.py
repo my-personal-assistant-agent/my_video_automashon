@@ -7,7 +7,7 @@ from tools.net import numbered
 E = os.environ.get
 # আবেগ: (Gemini-র জন্য বর্ণনা, গতি %, পিচ Hz, ভলিউম %)  [তীব্রতা ১.০-তে পুরো মান]
 EMOTIONS = {
-    "neutral": ("natural, clear, conversational", 0, 0, 0),
+    "neutral": ("natural, clear, conversational, at a brisk energetic pace", 0, 0, 0),
     "calm":    ("calm, soft, unhurried", -12, -2, -5),
     "tender":  ("tender, warm, gentle", -15, -1, -8),
     "sad":     ("sad, heavy, slow, voice breaking slightly", -22, -4, -8),
@@ -96,7 +96,7 @@ def polish(path):
     tmp = path + ".pol.mp3"
     try:
         subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", path, "-af",
-                        "highpass=f=70,afftdn=nr=12:nf=-45,afade=t=in:d=0.02,areverse,afade=t=in:d=0.05,areverse",
+                        "highpass=f=70,afade=t=in:d=0.02,areverse,afade=t=in:d=0.05,areverse",
                         "-ar", "48000", "-b:a", "192k", tmp], check=True)
         os.replace(tmp, path)
     except Exception as e:
@@ -124,41 +124,95 @@ def _audio_duration(path):
     return max(float(out.strip()), 0.01)
 
 
+def _silences(path):
+    """[(শুরু, শেষ)] : অডিওর আসল বিরতিগুলো"""
+    log = subprocess.run(["ffmpeg", "-hide_banner", "-i", path, "-af", "silencedetect=noise=-40dB:d=0.3", "-f", "null", "-"],
+                         capture_output=True, text=True, check=True).stderr
+    starts = [float(x) for x in re.findall(r"silence_start: (-?[\d.]+)", log)]
+    ends = [float(x) for x in re.findall(r"silence_end: ([\d.]+)", log)]
+    return list(zip(starts, ends))
+
+def _cut_points(silences, weights, total):
+    """N-১টা আসল বিরতি বাছা যেগুলো প্রত্যাশিত জায়গার সবচেয়ে কাছে (লম্বা বিরতি অগ্রাধিকার)।
+    নিশ্চিত হওয়া না গেলে None: তখন প্রতি দৃশ্যের কণ্ঠ আলাদা বানানো হয়, আন্দাজে কাটা হয় না"""
+    n = len(weights) - 1
+    if n == 0:
+        return []
+    mids = [((a + b) / 2, b - a) for a, b in silences if a > 0.1 and b < total - 0.1]
+    if len(mids) < n:
+        return None
+    share = [sum(weights[:i + 1]) / sum(weights) * total for i in range(n)]
+    cost = lambda i, j: abs(mids[j][0] - share[i]) / total * 10 - min(mids[j][1], 1.0)
+    best = {j: (cost(0, j), [j]) for j in range(len(mids))}
+    for i in range(1, n):
+        best = {j: min(((c + cost(i, j), path + [j]) for k, (c, path) in best.items() if k < j), key=lambda x: x[0])
+                for j in range(len(mids)) if any(k < j for k in best)}
+        if not best:
+            return None
+    cuts = [mids[j][0] for j in min(best.values(), key=lambda x: x[0])[1]]
+    edges = [0.0] + cuts + [total]
+    for i, w in enumerate(weights):                        # কোনো টুকরো অস্বাভাবিক হলে কাটা ভুল
+        ratio = (edges[i + 1] - edges[i]) / (total * w / sum(weights))
+        if not 0.6 <= ratio <= 1.6:
+            return None
+    return cuts
+
 def _split_full_voice(full_path, texts, folder, cache_key):
-    """একটি full narration track-কে text-length অনুপাতে local scene audio-তে ভাগ করে।"""
+    """পুরো কণ্ঠকে আসল বিরতির জায়গায় ভাগ করা; পারা না গেলে None"""
     total = _audio_duration(full_path)
-    weights = [max(len(clean(t)), 1) for t in texts]
-    weight_sum = sum(weights)
-    paths, start = [], 0.0
-    for i, weight in enumerate(weights):
-        length = total - start if i == len(weights) - 1 else total * weight / weight_sum
+    cuts = _cut_points(_silences(full_path), [max(len(clean(t)), 1) for t in texts], total)
+    if cuts is None:
+        return None
+    edges, paths = [0.0] + cuts + [total], []
+    for i in range(len(texts)):
         path = os.path.join(folder, f"aud_scene_{i}_{cache_key}.mp3")
-        if not os.path.exists(path):
-            # শেষ extension অবশ্যই .mp3 রাখতে হবে; শুধু .part হলে FFmpeg muxer format বুঝতে পারে না।
-            temp = path + ".part.mp3"
-            _ffmpeg = ["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{start:.4f}", "-i", full_path,
-                       "-t", f"{max(length, 0.01):.4f}", "-ac", "1", "-ar", "48000", "-c:a", "libmp3lame", "-f", "mp3", temp]
-            subprocess.run(_ffmpeg, check=True)
-            os.replace(temp, path)
+        temp = path + ".part.mp3"
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{edges[i]:.4f}", "-i", full_path,
+                        "-t", f"{edges[i + 1] - edges[i]:.4f}", "-ac", "1", "-ar", "48000", "-c:a", "libmp3lame", "-f", "mp3", temp], check=True)
+        os.replace(temp, path)
         paths.append(path)
-        start += length
     return paths
 
+def tighten(path):
+    """দুই প্রান্তের ও ভেতরের লম্বা নীরবতা ছাঁটা, আর গতি সামান্য বাড়ানো (VOICE_SPEED, ডিফল্ট 1.12)"""
+    speed = min(max(float(E("VOICE_SPEED") or 1.12), 0.8), 1.5)
+    out = f"{path[:-4]}_t{int(speed * 100)}.mp3"
+    if not os.path.exists(out):
+        edge = "silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.04"
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", path, "-af",
+                        f"{edge},areverse,{edge},areverse,"
+                        "silenceremove=stop_periods=-1:stop_threshold=-45dB:stop_duration=0.35:stop_silence=0.25,"
+                        f"atempo={speed}", "-ar", "48000", "-ac", "1", "-b:a", "192k", out + ".part.mp3"], check=True)
+        os.replace(out + ".part.mp3", out)
+        with open(out + ".json", "w") as f:
+            json.dump([], f)
+    return out
 
 def synth_all(plan, folder):
-    """পুরো narrator script একবারে synthesize করে, পরে local-এ scene audio ভাগ করে।"""
+    """প্রতি দৃশ্যের কণ্ঠ। Gemini: আগে পুরোটা একবারে (কোটা বাঁচে) ও আসল বিরতিতে ভাগ; না পারলে দৃশ্য ধরে।
+    edge-tts: সবসময় দৃশ্য ধরে, তাই বাক্য মাঝখানে কাটার সুযোগ নেই"""
     engines = (["gemini"] if numbered("GEMINI_API_KEY") and E("TTS_ENGINE") != "edge" else []) + ["edge"]
     texts = [clean(sc.get("speech_bn") or sc["narration_bn"]) for sc in plan["scenes"]]
-    script = "\n\n".join(texts)
     narrator = plan["narrator"]
-    cache_key = key(narrator, script)
+    cache_key = key(narrator, "\n\n".join(texts))
     for engine in engines:
         try:
-            full_path = os.path.join(folder, f"voice_full_{engine}_{cache_key}.mp3")
-            if not os.path.exists(full_path):
-                _audio_llm(script, full_path, narrator, "neutral", 0.7, engine)
-            paths = _split_full_voice(full_path, texts, folder, cache_key)
-            return paths, engine
+            paths = None
+            if engine == "gemini":
+                full = os.path.join(folder, f"voice_full_{engine}_{cache_key}.mp3")
+                if not os.path.exists(full):
+                    _audio_llm("\n\n".join(texts), full, narrator, "neutral", 0.7, engine)
+                paths = _split_full_voice(full, texts, folder, cache_key)
+                if paths is None:
+                    print("কণ্ঠের বিরতি স্পষ্ট নয়, দৃশ্য ধরে আলাদা বানানো হচ্ছে")
+            if paths is None:
+                paths = []
+                for text in texts:
+                    path = os.path.join(folder, f"voice_{engine}_{key(narrator, text)}.mp3")
+                    if not os.path.exists(path):
+                        _audio_llm(text, path, narrator, "neutral", 0.7, engine)
+                    paths.append(path)
+            return [tighten(x) for x in paths], engine
         except Exception as e:
             print(f"কণ্ঠ ({engine}) ব্যর্থ: {type(e).__name__}")
     raise RuntimeError("কোনো কণ্ঠ ইঞ্জিনই চলেনি")

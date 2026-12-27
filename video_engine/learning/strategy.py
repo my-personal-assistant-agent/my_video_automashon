@@ -159,9 +159,9 @@ def choose(board, recent=(), rng=None):
     pick["videos_learned_from"] = (board or {}).get("videos_used", 0)
     return pick
 
-LENGTH_GUIDE = {"short": "8 scenes of 4-5 words each (about 20 seconds)",
-                "mid": "8-9 scenes of 6-8 words each (about 30 seconds)",
-                "long": "10-12 scenes of 8-10 words each (about 42 seconds)"}
+LENGTH_GUIDE = {"short": "6 scenes of 8-9 words each (about 20 seconds)",
+                "mid": "8 scenes of 10-11 words each (about 30 seconds)",
+                "long": "10 scenes of 11-13 words each (about 43 seconds)"}
 
 def guide(pick):
     """লেখক-এজেন্টের জন্য ছোট নির্দেশনা"""

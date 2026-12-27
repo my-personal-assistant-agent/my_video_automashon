@@ -16,7 +16,7 @@ FONTS = ("/usr/share/fonts/truetype/noto/NotoSansBengali-Bold.ttf",
 
 def build_spec(scene, index, speech, seed):
     """speech = এই দৃশ্যের কণ্ঠের দৈর্ঘ্য (সেকেন্ড)"""
-    total = speech + float(scene.get("pause_after", .25)) + .15
+    total = speech + float(scene.get("pause_after", .08)) + .04
     return {**scene["visual_spec"], "words": scene["narration_bn"].split(), "speech": round(speech, 3),
             "duration": round(total, 3), "frames": max(int(round(total * FPS)), 2), "fps": FPS, "seed": seed + index, "index": index}
 

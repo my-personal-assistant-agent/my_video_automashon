@@ -26,7 +26,7 @@ def whoosh(rng, length=0.42):
     y *= env
     return y / (np.abs(y).max() + 1e-9)
 
-def make(dur, cuts, out, seed=1, whoosh_peak=0.11, room_amp=0.0022):
+def make(dur, cuts, out, seed=1, whoosh_peak=0.11, room_amp=0.0):
     """cuts = ছবি বদলের সময় (সেকেন্ড)। ফল: mono 48kHz wav"""
     rng = np.random.default_rng(seed)
     n = int(SR * (dur + 0.5))

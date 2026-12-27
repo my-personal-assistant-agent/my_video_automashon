@@ -158,3 +158,28 @@ class AnimatorTests(unittest.TestCase):
                 self.assertEqual(len(used), calls)
                 self.assertEqual(animator.create({"action": "weld metal pieces"}, "l", tmp), expected)
                 self.assertEqual(len(used), calls)          # দ্বিতীয়বার LLM ডাকা হয় না
+
+class RepeatTests(unittest.TestCase):
+    def test_near_duplicate_and_blocked_topics(self):
+        import memory
+        old = ["পোশাক দেখে মানুষকে বিচার করা যায় না"]
+        self.assertTrue(memory.repeats("পোশাক দেখে কাউকে বিচার করা যায় না", old))
+        self.assertFalse(memory.repeats("ওয়াইফাই কীভাবে কাজ করে", old))
+        self.assertTrue(memory.blocked("লুঙ্গি পরা ক্রেতা"))
+        self.assertEqual(memory.scrub({"do": ["লুঙ্গি পরা নায়ক", "ছোট হুক"]}), {"do": ["ছোট হুক"]})
+
+    def test_writer_rejects_old_topic(self):
+        from explainer import writer
+        answers = [{"topic": "লুঙ্গি পরা ক্রেতা"}, {"topic": "ওয়াইফাই কীভাবে কাজ করে"}, {"topic": "ব্যাটারি কেন ফুলে যায়"}]
+        with mock.patch.object(writer, "_llm", lambda *a, **k: answers.pop(0)), \
+                mock.patch.object(writer.knowledge, "playbook_for", lambda b: {}):
+            self.assertEqual(writer.pick_topic(["ওয়াইফাই কীভাবে কাজ করে"], {})["topic"], "ব্যাটারি কেন ফুলে যায়")
+
+class VoiceCutTests(unittest.TestCase):
+    def test_cuts_only_at_real_sentence_pauses(self):
+        from tools import audio_tools as a
+        # তিনটা বাক্য; প্রথমটার ভেতরে ছোট দম (1.0s), বাক্যের শেষে লম্বা বিরতি
+        silences = [(1.0, 1.32), (2.0, 2.8), (6.0, 6.8)]
+        cuts = a._cut_points(silences, [20, 40, 30], 9.6)
+        self.assertEqual([round(c, 1) for c in cuts], [2.4, 6.4])
+        self.assertIsNone(a._cut_points([(1.0, 1.32)], [20, 40, 30], 9.6))

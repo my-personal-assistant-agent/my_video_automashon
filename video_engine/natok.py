@@ -27,7 +27,11 @@ def take():
             text = store.get_text(path)
         except Exception:
             continue
-        if text.strip() and (used.get(path) or {}).get("sha") != _sha(text):
+        row = used.get(path) or {}
+        same = row.get("sha") == _sha(text)
+        if text.strip() and not (same and (row.get("outcome") or row.get("tries", 0) >= 2)):
+            used[path] = {"sha": _sha(text), "tries": (row.get("tries", 0) if same else 0) + 1}
+            store.put(USED, used)                       # ব্যর্থ হতে থাকলে দুইবারের পর আর নেওয়া হয় না
             return {"name": path, "sha": _sha(text), "text": text}
     return None
 

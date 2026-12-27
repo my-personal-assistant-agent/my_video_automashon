@@ -109,7 +109,7 @@ def add_music(video, mood, out, level=0.14, music_plan=None, ambience=None, cuts
         parts.append(f"[{n}:a]anull[amb]")
         labels.append("[amb]")
         n += 1
-    if cuts is not None and os.environ.get("TRANSITION_SFX") != "0":
+    if cuts is not None and os.environ.get("TRANSITION_SFX") == "1":   # ডিফল্টে বন্ধ: শুনতে নয়েজ লাগে
         sfx.make(dur, cuts, out + ".sfx.wav", seed=int(dur * 1000))
         inputs += ["-i", out + ".sfx.wav"]
         parts.append(f"[{n}:a]anull[sfx]")

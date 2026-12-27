@@ -90,3 +90,5 @@ explainer/render.py
 explainer/stage.js
 explainer/kit.js
 explainer/animator.py
+memory.py
+blocked_topics.txt

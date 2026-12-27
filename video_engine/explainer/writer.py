@@ -5,6 +5,7 @@ from llm import _llm, _llm_raw, default_model
 from learning import knowledge, strategy
 from tools.net import safe
 from explainer import scene as sc
+import memory
 
 CATEGORIES = ("everyday technology, phones, internet, AI, online safety, how common machines work, science in daily life, "
               "space, how money and apps work in general")
@@ -13,20 +14,28 @@ def _layout_help():
     return "\n".join(f"- {name}: {info[2]} (items {info[0]}-{info[1]})" for name, info in sc.LAYOUTS.items())
 
 def pick_topic(titles, extra):
+    """নতুন বিষয়; আগের কোনোটার কাছাকাছি বা নিষিদ্ধ হলে বাতিল করে আবার চাওয়া হয়"""
     pick = extra.get("creative_strategy") or {}
-    out = _llm(
-        "You choose the next topic for a Bangla short EXPLAINER video for ordinary people in Bangladesh. "
-        f"Today: {datetime.date.today()}. Allowed areas: {CATEGORIES}. Avoid politics, religion disputes, medical or investment advice. "
-        "Pick a question people are genuinely curious about and that can be SHOWN with icons, arrows, comparisons or numbers. "
-        f"{strategy.guide(pick)}\n"
-        f"What viral explainer videos teach us: {json.dumps(knowledge.playbook_for({'content_mode': 'explainer'}), ensure_ascii=False)[:2500]}\n"
-        f"Audience analysis: {json.dumps(extra.get('analyst_brief') or {}, ensure_ascii=False)[:1200]}\n"
-        f"Owner notes (they override everything): {json.dumps(extra.get('owner_directives') or {}, ensure_ascii=False)[:1200]}\n"
-        f"Do not repeat these: {json.dumps(titles[-40:], ensure_ascii=False)}\n"
-        "Return JSON {topic, question, why_people_care, keywords: [up to 5]}")
-    if not out.get("topic"):
-        raise RuntimeError("বিষয় পাওয়া যায়নি")
-    return out
+    past = [t for t in titles if t]
+    rejected = []
+    for _ in range(4):
+        out = _llm(
+            "You choose the next topic for a Bangla short EXPLAINER video for ordinary people in Bangladesh. "
+            f"Today: {datetime.date.today()}. Allowed areas: {CATEGORIES}. Avoid politics, religion disputes, medical or investment advice. "
+            "Pick a question people are genuinely curious about and that can be SHOWN with icons, arrows, comparisons or numbers. "
+            f"{strategy.guide(pick)}\n"
+            f"What viral explainer videos teach us about technique (not topics to copy): "
+            f"{json.dumps(memory.scrub(knowledge.playbook_for({'content_mode': 'explainer'})), ensure_ascii=False)[:2500]}\n"
+            f"Audience analysis: {json.dumps(memory.scrub(extra.get('analyst_brief') or {}), ensure_ascii=False)[:1200]}\n"
+            f"Owner notes (they override everything): {json.dumps(extra.get('owner_directives') or {}, ensure_ascii=False)[:1200]}\n"
+            f"Already made, choose a clearly DIFFERENT subject area: {json.dumps(past[-60:] + rejected, ensure_ascii=False)}\n"
+            "Return JSON {topic, question, why_people_care, keywords: [up to 5]}")
+        text = f"{out.get('topic', '')} {out.get('question', '')}".strip()
+        if out.get("topic") and not memory.blocked(text) and not memory.repeats(out["topic"], past):
+            return out
+        rejected.append(str(out.get("topic")))
+        print("বিষয় বাতিল (পুরোনো বা নিষিদ্ধ):", rejected[-1][:80])
+    raise RuntimeError("নতুন বিষয় পাওয়া যায়নি, সব পুরোনোর মতো: " + ", ".join(rejected))
 
 def research(topic):
     """Google Search দিয়ে তথ্য (Gemini grounding)। না পাওয়া গেলে খালি: তখন লেখক সংখ্যা/তারিখ ব্যবহার করবে না"""
@@ -47,7 +56,7 @@ def _rules(notes):
             "Do NOT state any number, date, price, record or statistic.\n")
 
 SPEC = """Return JSON {title (Bangla, curiosity), description (2 Bangla sentences ending with a question), hashtags: [8, no #],
-scenes: [{narration_bn: one short spoken Bangla sentence, speech_bn: same with numbers written as words,
+scenes: [{narration_bn: one spoken Bangla sentence (8-13 words, no filler), speech_bn: same with numbers written as words,
 visual: {layout, headline (Bangla, max 5 words), items: [{icon: ONE emoji, label: Bangla max 3 words, value: number or null,
 prefix, suffix, note}], action: string or null, enter: %s, motion: %s, theme: %s}}]}
 Layouts:
@@ -72,7 +81,7 @@ def build_plan(out, topic, pick):
     for r, v in zip(rows, visuals):
         line = " ".join(str(r["narration_bn"]).split())
         scenes.append({"narration_bn": line, "speech_bn": str(r.get("speech_bn") or line), "speaker": "narrator",
-                       "emotion": "neutral", "intensity": .6, "pause_after": .2, "visual_spec": v, "visual": v["headline"],
+                       "emotion": "neutral", "intensity": .6, "pause_after": .08, "visual_spec": v, "visual": v["headline"],
                        "shot": [], "camera": None, "transition": "cut", "emphasis": []})
     words = sum(len(s["narration_bn"].split()) for s in scenes)
     return {"title": str(out["title"]), "description": str(out.get("description") or ""),
@@ -81,7 +90,7 @@ def build_plan(out, topic, pick):
             "lines": [s["narration_bn"] for s in scenes], "experiment": "",
             "brief": {"topic": topic.get("topic"), "keywords": topic.get("keywords") or [], "content_mode": "explainer",
                       "hook_type": pick.get("hook_type"), "angle": pick.get("angle"),
-                      "target_seconds": int(words / 2.4) + 4, "occasion": ""}}
+                      "target_seconds": int(words / 2.8) + 1, "occasion": ""}}
 
 def write(titles, extra):
     pick = extra.get("creative_strategy") or {}
@@ -90,7 +99,7 @@ def write(titles, extra):
     lessons = knowledge.retrieve({"topic": topic["topic"], "keywords": topic.get("keywords") or [], "content_mode": "explainer"}, k=4)
     prompt = (f"Write a Bangla vertical explainer video. Topic: {json.dumps(topic, ensure_ascii=False)}\n"
               f"{strategy.guide(pick)}\nPatterns from viral videos (learn the craft, never copy wording): "
-              f"{json.dumps(lessons, ensure_ascii=False)[:5000]}\n{_rules(notes)}{_spec()}")
+              f"{json.dumps(memory.scrub(lessons), ensure_ascii=False)[:5000]}\n{_rules(notes)}{_spec()}")
     plan, problem = None, ""
     for _ in range(2):
         draft = _llm(prompt + (f"\nYour previous draft was rejected: {problem}. Fix it." if problem else ""))
@@ -104,7 +113,10 @@ def write(titles, extra):
             break
     if plan is None:
         raise RuntimeError("এক্সপ্লেইনার লেখক বৈধ স্ক্রিপ্ট দিতে পারেনি: " + problem)
-    return verify(plan, topic, pick, notes)
+    plan = verify(plan, topic, pick, notes)
+    if memory.blocked(" ".join([plan["title"]] + plan["lines"])):
+        raise RuntimeError("স্ক্রিপ্টে নিষিদ্ধ বিষয় ঢুকেছে")
+    return plan
 
 def verify(plan, topic, pick, notes):
     """দ্বিতীয় পাঠ: ভুল বা প্রমাণহীন দাবি সরানো ও বাংলা সহজ করা। ব্যর্থ হলে প্রথম খসড়া"""
