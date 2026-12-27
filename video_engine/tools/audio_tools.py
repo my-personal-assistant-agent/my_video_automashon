@@ -2,7 +2,7 @@
 import os, re, json, hashlib, asyncio, subprocess
 from langchain_core.tools import tool
 from llm import _llm_raw
-from tools.net import numbered
+from tools.net import numbered, safe
 
 E = os.environ.get
 # আবেগ: (Gemini-র জন্য বর্ণনা, গতি %, পিচ Hz, ভলিউম %)  [তীব্রতা ১.০-তে পুরো মান]
@@ -47,16 +47,25 @@ def _gemini(scene, plan, path):
     model = E("GEMINI_TTS_MODEL") or "gemini-3.8-flash-lite-tts"
     text = clean(scene.get("speech_bn") or scene["narration_bn"])
     level = "very strongly" if k > 0.75 else "moderately" if k > 0.4 else "slightly"
+    voice = GEMINI_VOICES[who(scene, plan)]
+    new_schema = "3.8" in model
     part = ({"text": text, "speech_metadata": {"style": f"{level} {style}"}} if "3." in model
             else {"text": f"Say in Bengali, {level} {style}: {text}"})
     data = _llm_raw(model, {
-        "contents": [{"parts": [part]}],
-        "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {"voiceConfig": {
-            "prebuiltVoiceConfig": {"voiceName": GEMINI_VOICES[who(scene, plan)]}}}}})
-    blob = data["candidates"][0]["content"]["parts"][0]
-    pcm = __import__("base64").b64decode((blob.get("inlineData") or blob["inline_data"])["data"])
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "s16le", "-ar", "24000", "-ac", "1",
-                    "-i", "-", "-ar", "48000", "-b:a", "192k", path + ".part.mp3"], input=pcm, check=True)
+        "contents": [{"role": "user", "parts": [part]}],
+        "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {"voiceConfig":
+            {"voice": voice} if new_schema else {"prebuiltVoiceConfig": {"voiceName": voice}}}}})
+    try:
+        parts = data["candidates"][0]["content"]["parts"]
+        blob = next(p for p in parts if p.get("inlineData") or p.get("inline_data"))
+    except (KeyError, IndexError, StopIteration):
+        reason = (data.get("candidates") or [{}])[0].get("finishReason") or data.get("promptFeedback")
+        raise RuntimeError(f"Gemini TTS কোনো অডিও দেয়নি ({reason})")
+    audio = __import__("base64").b64decode((blob.get("inlineData") or blob["inline_data"])["data"])
+    # 3.8 মডেল পুরো WAV ফাইল দেয়; আগের মডেল কাঁচা PCM। ভুলভাবে পড়লে শুরুতে খড়খড় শব্দ হয়
+    source = [] if audio[:4] == b"RIFF" else ["-f", "s16le", "-ar", "24000", "-ac", "1"]
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *source, "-i", "-", "-ar", "48000", "-ac", "1",
+                    "-b:a", "192k", path + ".part.mp3"], input=audio, check=True)
     os.replace(path + ".part.mp3", path)
     with open(path + ".json", "w") as f:
         json.dump([], f)          # শব্দের সময় নেই; রেন্ডার আনুপাতিক হারে বসায়
@@ -116,7 +125,7 @@ def _audio_llm(text, path, voice="female", emotion="neutral", intensity=0.5, eng
         except Exception as e:
             if n == len(engines) - 1:
                 raise
-            print(f"কণ্ঠ ({name}) ব্যর্থ: {type(e).__name__}")
+            print(f"কণ্ঠ ({name}) ব্যর্থ: {type(e).__name__}: {safe(e)[:300]}")
 
 def _audio_duration(path):
     out = subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration",
@@ -195,6 +204,7 @@ def synth_all(plan, folder):
     texts = [clean(sc.get("speech_bn") or sc["narration_bn"]) for sc in plan["scenes"]]
     narrator = plan["narrator"]
     cache_key = key(narrator, "\n\n".join(texts))
+    errors = []
     for engine in engines:
         try:
             paths = None
@@ -214,8 +224,9 @@ def synth_all(plan, folder):
                     paths.append(path)
             return [tighten(x) for x in paths], engine
         except Exception as e:
-            print(f"কণ্ঠ ({engine}) ব্যর্থ: {type(e).__name__}")
-    raise RuntimeError("কোনো কণ্ঠ ইঞ্জিনই চলেনি")
+            errors.append(f"{engine}: {type(e).__name__}: {safe(e)[:250]}")
+            print("কণ্ঠ ব্যর্থ |", errors[-1])
+    raise RuntimeError("কোনো কণ্ঠ ইঞ্জিনই চলেনি | " + " | ".join(errors))
 
 # ---------------- LangGraph টুল ----------------
 @tool

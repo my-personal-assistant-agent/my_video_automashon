@@ -34,7 +34,8 @@ def _listed(name):
 def _models(model, audio_out=False):
     """প্রধান মডেল, তারপর বিকল্প। কণ্ঠ (AUDIO উত্তর) শুধু TTS মডেলই দিতে পারে, তাই সেখানে লেখার মডেল যোগ হয় না"""
     if audio_out:
-        return list(dict.fromkeys([model] + _listed("GEMINI_TTS_FALLBACK_MODELS")))
+        spare = _listed("GEMINI_TTS_FALLBACK_MODELS") or (["gemini-3.8-flash-tts"] if "3.8" in model else [])   # একই অনুরোধের ধরন
+        return list(dict.fromkeys([model] + spare))
     out = [model] + _listed("GEMINI_FALLBACK_MODELS") + [E("GEMINI_MODEL") or "gemini-3.5-flash-lite"]
     if E("GEMINI_VISION_MODEL"):          # আলাদা বিকল্প না দিলেও দ্বিতীয় মডেল হিসেবে এটা চেষ্টা হবে
         out.append(E("GEMINI_VISION_MODEL"))
@@ -82,6 +83,8 @@ def _llm_raw(model, body, max_wait=None):
     timeout = 100 if any("inline_data" in p or "file_data" in p for p in parts) else 60
     audio_out = "AUDIO" in (body.get("generationConfig") or {}).get("responseModalities", [])
     models = _models(model, audio_out)
+    if audio_out:
+        timeout = 150                                    # পুরো স্ক্রিপ্টের কণ্ঠ বানাতে বেশি সময় লাগে
     tag = "+search" if body.get("tools") else ""          # সার্চের কোটা আলাদা, তাই বিশ্রামের হিসাবও আলাদা
     started, error, tried = time.time(), "কোনো GEMINI_API_KEY নেই", []
     budget = int(E("GEMINI_CALL_BUDGET") or 300)

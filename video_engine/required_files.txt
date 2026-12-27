@@ -105,3 +105,4 @@ assets/characters/rahim/front.svg
 assets/characters/rahim/side.svg
 assets/characters/rahim/back.svg
 assets/characters/goat/side.svg
+tts_check.py

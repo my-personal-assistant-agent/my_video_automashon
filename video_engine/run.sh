@@ -7,6 +7,7 @@ if ! command -v ffmpeg >/dev/null || [ ! -f /usr/share/fonts/truetype/noto/NotoS
   sudo apt-get install -y -qq ffmpeg fonts-noto-core
 fi
 python3 -m pip install -q -r requirements.txt
+python3 -m pip install -q --upgrade edge-tts     # পুরোনো সংস্করণ Microsoft-এ 403 পায়
 python3 -m playwright install --with-deps chromium      # PixiJS চালানোর ব্রাউজার
 # সাধারণ সেটিং .env.example থেকে (শুধু মান-দেওয়া লাইন; HF_REPO-র নমুনা মান বাদ), তারপর .env (APP_ENV): .env-এর মানই চূড়ান্ত
 set -a

@@ -1,0 +1,19 @@
+name: কণ্ঠ পরীক্ষা (TTS)
+on:
+  workflow_dispatch:
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: TTS পরীক্ষা
+        env:
+          APP_ENV: ${{ secrets.APP_ENV }}
+        run: |
+          which ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
+          printf '%s\n' "$APP_ENV" | tr -d '\r' > video_engine/.env
+          cd video_engine
+          python3 -m pip install -q requests langchain-core pillow numpy --upgrade edge-tts
+          set -a; . ./.env; set +a
+          python3 tts_check.py
