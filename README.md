@@ -59,3 +59,6 @@ learning_pipeline/      আলাদা learning producer: retention + versioned
 - ডিফল্ট `VIDEO_STYLE=explainer`: `explainer/writer.py` (বিষয় → সার্চ → স্ক্রিপ্ট → যাচাই) → `explainer/stage.js` (১২টা লেআউট × ঢোকার ধরন × নড়াচড়া × ইমোজি)।
 - শেখা মূলত অন্যদের ভাইরাল ভিডিও থেকে (`VIRAL_MIN_VIEWS`); নিজের ২০টা ভিডিওর ফল জমলে সেটাও যোগ হয়।
 - `natok/` ফোল্ডারে নাটক দিলে আগের মতো সেটাই বানানো হয়।
+
+## v27: এজেন্টের নিজের অ্যানিমেশন
+`explainer/animator.py`: বর্ণনা → কোড (`explainer/kit.js`-এর সরঞ্জাম দিয়ে) → চালিয়ে যাচাই → ছবি দেখে নম্বর → শুধরানো। পাস না করলে সাধারণ লেআউট। পাস করা কোড `animation_library/`-তে জমে (GitHub cache)।

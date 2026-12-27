@@ -11,7 +11,7 @@ import job as p
 from tools import audio_tools as voice
 import asset_processing, video_shuter, video_render
 import writer, scene_planner, provenance
-from explainer import writer as explainer_writer, render as explainer_render
+from explainer import writer as explainer_writer, render as explainer_render, animator
 from learning import skills
 from qa import render_checks, animation_checks
 from job import duration
@@ -116,6 +116,7 @@ def explain_render(s):
     plan = s["plan"]
     auds, _ = voice.synth_all(plan, p.JOB)
     specs = [explainer_render.build_spec(sc, i, duration(a), s["seed"]) for i, (sc, a) in enumerate(zip(plan["scenes"], auds))]
+    animator.fill(specs, plan["lines"], p.JOB)                              # দরকার হলে এজেন্টের নিজের আঁকা অ্যানিমেশন
     clips = explainer_render.render(specs, p.JOB)
     return finish_render(s, plan, clips, auds)
 

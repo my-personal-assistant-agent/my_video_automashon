@@ -133,3 +133,28 @@ class ExplainerTests(unittest.TestCase):
         self.assertGreater(public["arms"]["hook_type"]["myth_bust"]["score"], public["arms"]["hook_type"]["question"]["score"])
         own = {"videos_used": 3, "arms": {"hook_type": {"question": {"good": 3, "bad": 0, "videos": 3, "score": 1}}}}
         self.assertEqual(strategy.combine(public, own)["arms"], public["arms"])
+
+class AnimatorTests(unittest.TestCase):
+    def test_code_precheck(self):
+        from explainer import animator
+        self.assertEqual(animator.problems_in("const top = 5; kit.rect(100, top, 200, 200, {fill:'red'});" + " " * 40), "")
+        self.assertIn("fetch", animator.problems_in("fetch('x');" + " " * 90))
+
+    def test_accept_revise_and_reject(self):
+        import tempfile
+        from explainer import animator
+        code = "kit.rect(100, 500 + t * 300, 200, 200, {fill:'red'});" + " " * 40
+        class FakeStage:
+            def __enter__(self): return self
+            def __exit__(self, *a): pass
+        for scores, expected, calls in (([4, 8], code, 2), ([3, 4, 5], None, 3)):
+            left, used = list(scores), []
+            with tempfile.TemporaryDirectory() as tmp, mock.patch.object(animator, "LIBRARY", tmp + "/lib"), \
+                    mock.patch.object(animator.render, "Stage", FakeStage), \
+                    mock.patch.object(animator, "_llm", lambda *a, **k: used.append(1) or {"code": code}), \
+                    mock.patch.object(animator, "probe", lambda s, spec: (["f"], "")), \
+                    mock.patch.object(animator, "review", lambda *a: (left.pop(0), ["x"])):
+                self.assertEqual(animator.create({"action": "weld metal pieces"}, "l", tmp), expected)
+                self.assertEqual(len(used), calls)
+                self.assertEqual(animator.create({"action": "weld metal pieces"}, "l", tmp), expected)
+                self.assertEqual(len(used), calls)          # দ্বিতীয়বার LLM ডাকা হয় না

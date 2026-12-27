@@ -5,7 +5,7 @@ const THEMES = {
   indigo: ['#1e1b4b', '#4338ca', '#fbbf24'], teal: ['#042f2e', '#0f766e', '#fde047'], plum: ['#3b0764', '#9d174d', '#67e8f9'],
   ocean: ['#0c1a3a', '#0369a1', '#fb923c'], forest: ['#14281d', '#3f6212', '#fca5a5'], slate: ['#111827', '#374151', '#34d399'],
 };
-let spec, T, ctx, canvas, theme;
+let spec, T, ctx, canvas, theme, custom, kit;
 const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
 const ease = x => 1 - Math.pow(1 - clamp(x), 3);
 const back = x => { x = clamp(x); return 1 + 2.7 * Math.pow(x - 1, 3) + 1.7 * Math.pow(x - 1, 2); };
@@ -205,6 +205,8 @@ window.stage = {
     await document.fonts.load('64px "Noto Color Emoji"', '🚀');
     canvas = document.createElement('canvas'); canvas.width = W; canvas.height = H; ctx = canvas.getContext('2d');
     document.body.appendChild(canvas);
+    custom = null;
+    if (s.code) { kit = window.makeKit(ctx, s.speech, s.seed); custom = new Function('kit', 't', '"use strict";\n' + s.code); }
   },
   frame(k) {
     T = k / spec.fps;
@@ -212,9 +214,13 @@ window.stage = {
     ctx.save();
     const z = 1 + .045 * (spec.zoom === 'out' ? 1 - T / spec.duration : T / spec.duration);
     ctx.translate(540, 860); ctx.scale(z, z); ctx.translate(-540, -860);
-    const n = spec.items.length, step = spec.speech * .7 / Math.max(n, 1);
-    const at = i => clamp((T - .08 - i * step) / .5);
-    LAYOUTS[spec.layout](spec.items, at);
+    if (custom) {                                  // এজেন্টের লেখা অ্যানিমেশন: t = ০..১ (কথার সময় জুড়ে)
+      let n = spec.seed; Math.random = () => hash(n++ + k);
+      ctx.save(); try { custom(kit, clamp(T / spec.speech)); } finally { ctx.restore(); }
+    } else {
+      const n = spec.items.length, step = spec.speech * .7 / Math.max(n, 1);
+      LAYOUTS[spec.layout](spec.items, i => clamp((T - .08 - i * step) / .5));
+    }
     ctx.restore();
     placed(540, 250, 9, clamp(T / .4), () => text(spec.headline, 0, 0, 72, 960, '#fff', 2), false);
     captions();

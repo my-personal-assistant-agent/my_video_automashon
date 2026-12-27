@@ -49,12 +49,15 @@ def _rules(notes):
 SPEC = """Return JSON {title (Bangla, curiosity), description (2 Bangla sentences ending with a question), hashtags: [8, no #],
 scenes: [{narration_bn: one short spoken Bangla sentence, speech_bn: same with numbers written as words,
 visual: {layout, headline (Bangla, max 5 words), items: [{icon: ONE emoji, label: Bangla max 3 words, value: number or null,
-prefix, suffix, note}], enter: %s, motion: %s, theme: %s}}]}
+prefix, suffix, note}], action: string or null, enter: %s, motion: %s, theme: %s}}]}
 Layouts:
 %s
 Rules: the first line is a hook of at most 10 words. Explain ONE idea, simple everyday Bangla, one everyday analogy.
 Every picture must show exactly what that line says. Change layout between neighbouring scenes. Use stat or bars only with
-real numbers. The last line answers the hook and invites a comment."""
+real numbers. The last line answers the hook and invites a comment.
+action: for at most 3 scenes whose line describes a physical process or a person doing something that icons cannot show,
+write in English a concrete choreography (who, holding what, what moves where, what changes colour or shape, end state),
+drawable in flat 2D. Otherwise null. Always fill layout and items too: they are the fallback."""
 
 def _spec():
     return SPEC % ("|".join(sc.ENTERS), "|".join(sc.MOTIONS), "|".join(sc.THEMES), _layout_help())

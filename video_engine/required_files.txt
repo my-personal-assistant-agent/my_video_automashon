@@ -88,3 +88,5 @@ explainer/writer.py
 explainer/scene.py
 explainer/render.py
 explainer/stage.js
+explainer/kit.js
+explainer/animator.py

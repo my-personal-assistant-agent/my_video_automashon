@@ -57,7 +57,7 @@ def clean(raw, index):
         o["value"] = o["value"] or 0
     pick = lambda key, choices, shift: raw.get(key) if raw.get(key) in choices else choices[(index + shift) % len(choices)]
     return {"layout": layout, "items": items, "headline": _short(raw.get("headline"), 42), "theme": pick("theme", THEMES, 0),
-            "enter": pick("enter", ENTERS, 0), "motion": pick("motion", MOTIONS, 0), "zoom": "out" if index % 2 else "in"}
+            "action": " ".join(str(raw.get("action") or "").split())[:600], "enter": pick("enter", ENTERS, 0), "motion": pick("motion", MOTIONS, 0), "zoom": "out" if index % 2 else "in"}
 
 def clean_all(raws):
     """পরপর একই layout+enter দেখতে একঘেয়ে, তাই enter বদলে দেওয়া; থিম পুরো ভিডিওতে একটাই"""
