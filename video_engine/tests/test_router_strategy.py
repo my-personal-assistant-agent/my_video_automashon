@@ -183,3 +183,10 @@ class VoiceCutTests(unittest.TestCase):
         cuts = a._cut_points(silences, [20, 40, 30], 9.6)
         self.assertEqual([round(c, 1) for c in cuts], [2.4, 6.4])
         self.assertIsNone(a._cut_points([(1.0, 1.32)], [20, 40, 30], 9.6))
+
+class NarratorActionTests(unittest.TestCase):
+    def test_narrator_speak_does_not_break_scene(self):
+        r = tv.build([{"actor": "narrator", "type": "speak"}], [], [{"id": "a", "x": .5, "tall": 1.0}], "narrator", 2.0,
+                     {"w": 768, "h": 1344, "ground": .84, "person": .38})
+        self.assertEqual(r["errors"], [])
+        self.assertEqual(r["lead"], 0.0)

@@ -316,6 +316,10 @@ def build(actions, objects, actors, speaker, speech, bg, angle_k=1.0, state=None
     for n, act in enumerate(actions):
         who, typ, target = act["actor"], act["type"], act.get("target")
         where = f"action[{n}] {typ}"
+        if who == "narrator" and who not in live:       # বর্ণনাকারী পর্দায় নেই: speak = শুধু কথা শুরুর মুহূর্ত
+            if typ == "speak":
+                lead, speak_done = clock, True
+            continue
         if typ not in ACTIONS and typ not in RECIPES:
             errors.append(f"{where}: অজানা action"); continue
         if who not in live:
