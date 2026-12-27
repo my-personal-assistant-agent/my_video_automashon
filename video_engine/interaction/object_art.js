@@ -36,6 +36,34 @@
       update(0);
       return { back, front: leaf, update };
     }
+    const u = v => v * 1000;                          // হাতিয়ার: উৎস = হাতলে (grip), ডানমুখী
+    if (type === "rod") {
+      back.addChild(G().moveTo(u(-.07), u(.03)).lineTo(u(.6), u(-.28)).stroke({ width: 16, color: 0x8a5a32, cap: "round" }));
+      return { back, front };
+    }
+    if (type === "torch") {
+      back.addChild(G().roundRect(u(-.035), u(-.018), u(.14), u(.05), 16).fill(0x3a3f4a).stroke(edge));
+      back.addChild(G().moveTo(u(.1), u(0)).lineTo(u(.17), u(.03)).stroke({ width: 16, color: 0xb8bcc4, cap: "round" }));
+      return { back, front };
+    }
+    if (type === "boti") {
+      back.addChild(G().rect(u(-.04), u(-.012), u(.08), u(.025)).fill(0x6b4428).stroke(edge)
+        .moveTo(u(.04), u(0)).quadraticCurveTo(u(.19), u(.01), u(.16), u(-.06)).stroke({ width: 20, color: 0xc9ced6, cap: "round" }));
+      return { back, front };
+    }
+    if (type === "plate") {
+      back.addChild(G().ellipse(0, -h / 2, w / 2, h / 2).fill(0xf4f1ea).stroke(edge).ellipse(0, -h * .8, w * .25, h * .45).fill(0xf7ead0).stroke(edge));
+      return { back, front };
+    }
+    if (type === "water") {
+      back.addChild(G().ellipse(0, -h / 2, w / 2, h / 2).fill(0x3f8fc4).stroke(edge).ellipse(-w * .08, -h * .6, w * .25, h * .18).stroke({ width: 7, color: 0xbfe4ff }));
+      return { back, front };
+    }
+    if (type === "joint") {                            // স্ট্যান্ডের ওপর দুই টুকরো লোহা
+      back.addChild(G().rect(u(-.13), u(-.39), u(.03), u(.39)).rect(u(.1), u(-.39), u(.03), u(.39)).fill(0x4a4f5a).stroke(edge));
+      back.addChild(G().rect(u(-.17), u(-.42), u(.17), u(.05)).fill(0x8d949f).stroke(edge).rect(u(0), u(-.42), u(.17), u(.05)).fill(0x7b828d).stroke(edge));
+      return { back, front };
+    }
     if (type === "plant") {                          // সামনের স্তর (foreground)
       back.addChild(G().poly([-w * .32, 0, w * .32, 0, w * .45, -h * .3, -w * .45, -h * .3]).fill(0xb65c3c).stroke(edge));
       const leaves = G();

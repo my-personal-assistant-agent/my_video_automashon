@@ -1,0 +1,9 @@
+{"name": "fishing", "about": "a person fishes with a rod in a pond", "roles": {"actor": "human", "tool": "rod", "target": "water"}, "params": {"times": 2},
+ "steps": [
+  {"do": "move", "part": "tool.grip", "to": "target.hold", "time": 0.6},
+  {"do": "link", "from": "tool.tip", "to": "target.surface"},
+  {"do": "repeat", "times": "$times", "steps": [
+    {"do": "move", "part": "tool.grip", "to": "target.lift", "time": 0.45},
+    {"together": [{"do": "move", "part": "tool.grip", "to": "target.hold", "time": 0.45}, {"do": "particles", "type": "water", "at": "target.surface", "time": 0.5}]}
+  ]}
+ ]}

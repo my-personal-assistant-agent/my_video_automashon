@@ -62,3 +62,11 @@ learning_pipeline/      আলাদা learning producer: retention + versioned
 
 ## v27: এজেন্টের নিজের অ্যানিমেশন
 `explainer/animator.py`: বর্ণনা → কোড (`explainer/kit.js`-এর সরঞ্জাম দিয়ে) → চালিয়ে যাচাই → ছবি দেখে নম্বর → শুধরানো। পাস না করলে সাধারণ লেআউট। পাস করা কোড `animation_library/`-তে জমে (GitHub cache)।
+
+## v29: SVG চরিত্র ও রেসিপি
+- `.env`-এ `VIDEO_STYLE=natok` না দিলে চরিত্রের ইঞ্জিন চলে না।
+- চরিত্র: `video_engine/assets/characters/<নাম>/front.svg, side.svg, back.svg` (গঠন `svg_puppet.py`-তে লেখা)। নমুনা: `rahim`, `goat`।
+- কাজ: `animation/recipes/*.json` (eat, goat_pull, fishing, welding)। রেসিপি শুধু ডেটা।
+- নতুন রেসিপি: `python recipe_lab.py "কাজের বর্ণনা"` → `recipes/pending/` → দেখে `python recipe_lab.py --approve <নাম>`।
+- যে কাজের রেসিপি নেই তার তালিকা: `animation/missing.json`।
+- রেন্ডার পরীক্ষা (LLM ছাড়া): `python -m tests.demo_scene /tmp/demo`

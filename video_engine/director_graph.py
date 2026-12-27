@@ -162,13 +162,19 @@ def render(s):
             scene["speech_bn"] = scene.get("speech_bn") or scene.get("narration_bn", "")
     auds, _ = voice.synth_all(s["plan"], p.JOB)
     plan, manifest = asset_processing.run(s["plan"], p.JOB)                  # ছবি জোগাড় ও প্রক্রিয়া
-    for attempt in range(3):
+    for attempt in range(5):
         try:
             clips = video_shuter.run(plan, manifest, auds, p.JOB, s["seed"])     # PixiJS দৃশ্য
             break
         except animation_checks.ActionError as e:          # মাপে ব্যর্থ দৃশ্য পরিকল্পক শুধরে আবার
-            if attempt == 2 or not scene_planner.repair(plan, e.scene, e.issues):
+            if attempt < 2 and scene_planner.repair(plan, e.scene, e.issues):
+                continue
+            scene = plan["scenes"][e.scene]                # শুধরানো গেল না: বাড়তি রেসিপি-কাজ বাদ দিয়ে ভিডিও শেষ করা
+            rest = [a for a in scene.get("actions") or [] if a.get("type") not in scene_planner.tv.RECIPES]
+            if attempt == 4 or len(rest) == len(scene.get("actions") or []):
                 raise
+            print("রেসিপি-কাজ বাদ দিয়ে আবার:", e.issues[:3])
+            scene["actions"] = rest
     return finish_render(s, plan, clips, auds)
 
 def judge_node(s):
@@ -328,7 +334,7 @@ def run_new():
     """আগের অসমাপ্ত থ্রেড থাকলে সেখান থেকে, নইলে নতুন; একই থ্রেডে ৩ বারের বেশি ঢুকবে না"""
     from langgraph.checkpoint.sqlite import SqliteSaver
     info = json.load(open(THREAD)) if os.path.exists(THREAD) else None
-    if info and info.get("v") != 28:            # পুরোনো রেন্ডার ব্যবস্থার অসমাপ্ত কাজ চলবে না
+    if info and info.get("v") != 29:            # পুরোনো রেন্ডার ব্যবস্থার অসমাপ্ত কাজ চলবে না
         for f in (CHECKPOINT, THREAD):
             if os.path.exists(f):
                 os.remove(f)
@@ -342,7 +348,7 @@ def run_new():
         shutil.rmtree(p.JOB, ignore_errors=True)
         info = None
     resume = info is not None
-    info = info or {"id": uuid.uuid4().hex, "tries": 0, "v": 28}
+    info = info or {"id": uuid.uuid4().hex, "tries": 0, "v": 29}
     info["tries"] += 1
     with open(THREAD, "w") as f:
         json.dump(info, f)

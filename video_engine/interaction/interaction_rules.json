@@ -52,7 +52,8 @@
   "types": [
    "cup",
    "book",
-   "phone"
+   "phone",
+   "plate"
   ],
   "requires": [
    "on_table",
@@ -74,7 +75,8 @@
    "table",
    "cup",
    "book",
-   "phone"
+   "phone",
+   "plate"
   ]
  },
  "walk_to": {

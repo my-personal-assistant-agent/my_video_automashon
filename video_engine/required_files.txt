@@ -92,3 +92,16 @@ explainer/kit.js
 explainer/animator.py
 memory.py
 blocked_topics.txt
+svg_puppet.py
+recipe_lab.py
+animation/recipes.py
+animation/primitives.js
+animation/effects.js
+animation/recipes/eat.json
+animation/recipes/goat_pull.json
+animation/recipes/fishing.json
+animation/recipes/welding.json
+assets/characters/rahim/front.svg
+assets/characters/rahim/side.svg
+assets/characters/rahim/back.svg
+assets/characters/goat/side.svg

@@ -88,16 +88,19 @@ def source(s):
 
 def puppets(s):
     """puppet চরিত্রের তিন দিক (main/side/back) সরাসরি রিগের আকারে যোগ; কাটা বা জোড়া খোঁজা লাগে না"""
-    import puppet
+    import puppet, svg_puppet
     items = []
     for it in s["items"]:
         m = it["meta"]
-        if it["kind"] != "character" or not m.get("puppet"):
+        if it["kind"] != "character" or not (m.get("puppet") or m.get("svg")):
             items.append(it)
             continue
-        for view, art in puppet.build(m["look"], m["voice"], m["puppet"], os.path.dirname(m["path"])).items():
+        folder = os.path.dirname(m["path"])
+        views = svg_puppet.build(m["svg"], folder) if m.get("svg") else puppet.build(m["look"], m["voice"], m["puppet"], folder)
+        for view, art in views.items():
             items.append({"kind": "character", "id": it["id"], "variant": view, "path": art["preview"], "parts": art["parts"],
                           "joints_of": art["joints_of"], "size": art["size"], "skin": art["skin"], "ok": True, "puppet": True,
+                          "rig_extra": {k: art[k] for k in ("kind", "points", "height_frac", "facing") if k in art},
                           "meta": {**m, "mouth": art["mouth"]},
                           "pose": {"eyes": art["eyes"], "eye_size": art["eye_size"], "mouth": art["mouth"], "skirt": art["skirt"], "source": "vision"}})
     return {"items": items}
@@ -391,9 +394,13 @@ def rig(s):
         (w, h), m, p = it["size"], it["meta"], it["pose"]
         pre = f"{it['id']}__{it['variant']}__"
         J = it["joints_of"]
-        order = sorted(J, key=lambda n: ("root", "torso").index(J[n]["parent"]) if J[n]["parent"] in ("root", "torso") else 2 + n.startswith(("hand", "foot")))
+        order, left = [], list(J)
+        while left:                                         # অভিভাবক সবসময় সন্তানের আগে
+            ready = [n for n in left if J[n]["parent"] not in left] or left
+            order += ready
+            left = [n for n in left if n not in ready]
         parts = []
-        for name in order:                                   # অভিভাবক সবসময় সন্তানের আগে
+        for name in order:
             d = J[name]
             base = J[d["parent"]]["joint"] if d["parent"] in J else [w / 2, h]
             parts.append({"name": name, "frame": pre + name, "parent": d["parent"] if d["parent"] in J else "root",
@@ -408,7 +415,7 @@ def rig(s):
             eyes = [rel(e) + [r] for e in p["eyes"]] if skin is not None else []
         it["rig"] = {"height": h, "width": w, "facing": m.get("facing", "front"), "parts": parts,
                      "mouth": rel(mo) if mo else None, "eyes": eyes, "skin": skin, "skirt": p["skirt"],
-                     "limbs": p["source"] == "vision"}
+                     "limbs": p["source"] == "vision", **it.get("rig_extra", {})}
     return {"items": s["items"]}
 
 def pack(frames, out_png, out_json):

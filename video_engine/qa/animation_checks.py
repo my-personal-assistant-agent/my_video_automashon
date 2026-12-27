@@ -1,7 +1,8 @@
 """ব্রাউজার থেকে মাপ (stage.probe) নিয়ে কড়া যাচাই; LLM ছাড়া। যেকোনো ব্যর্থতা মানে দৃশ্য ব্যর্থ।"""
 
 KEYS = ("foot_contact", "foot_slide", "prop_interaction", "in_frame", "collision", "speaker_visible",
-        "actions_done", "object_states", "path", "rig")
+        "actions_done", "object_states", "path", "rig",
+        "attach", "effects")
 
 class ActionError(RuntimeError):
     """চাওয়া action দেখানো যায়নি"""
@@ -16,7 +17,7 @@ def expected_states(timeline):
     """ঘটনা অনুযায়ী দৃশ্য শেষে কোন বস্তুর কী অবস্থা হওয়ার কথা"""
     out = {}
     for e in sorted(timeline["events"], key=lambda e: e["t"]):
-        out[e["object"]] = {"open": "open", "close": "closed", "hold": "held", "place": "placed"}.get(e["kind"], e.get("value"))
+        out[e["object"]] = {"open": "open", "close": "closed", "hold": "held", "place": "placed", "stow": "stowed"}.get(e["kind"], e.get("value"))
     return out
 
 def check(samples, timeline=None, width=1080):
@@ -25,11 +26,15 @@ def check(samples, timeline=None, width=1080):
         res[key] = "fail"
         if len([i for i in issues if i.startswith(key)]) < 3:
             issues.append(f"{key}: {text}")
-    seen, prev = set(), {}
+    seen, prev, shown = set(), {}, set()
     for s in samples:
         for bad in s.get("path_failed") or []:
             fail("path", f"{bad}: হাঁটার পথ নেই")
         standing = []
+        shown |= set(s.get("effects") or [])
+        for x in s.get("attach") or []:
+            if x["error"] > .06:
+                fail("attach", f"{x['who']} t={s['t']:.1f} ধরা ছুটে গেছে ({x['error']:.2f})")
         for a in s["actors"]:
             if "h" not in a:
                 continue
@@ -60,6 +65,9 @@ def check(samples, timeline=None, width=1080):
                 if abs(a["x"] - b["x"]) < .08 * min(a["h"], b["h"]) and abs(a["v"] - b["v"]) < .02:
                     fail("collision", f"{a['id']} ও {b['id']} একে অন্যের ভেতর")
     if timeline:
+        for name in timeline.get("effects") or []:
+            if name not in shown:
+                fail("effects", f"{name} দেখা যায়নি")
         for actor in timeline["actors"]:
             for x in actor["actions"]:
                 if x["t1"] - x["t0"] >= .2 and (actor["id"], x["type"]) not in seen:

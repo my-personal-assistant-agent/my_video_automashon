@@ -161,5 +161,164 @@
    0.3,
    0
   ]
+ },
+ "plate": {
+  "size": [
+   0.16,
+   0.035
+  ],
+  "states": [
+   "on_table",
+   "held",
+   "placed"
+  ],
+  "default": "on_table",
+  "pickable": true,
+  "points": {
+   "grip": [
+    0,
+    -0.02
+   ],
+   "top": [
+    0,
+    -0.03
+   ]
+  }
+ },
+ "rod": {
+  "size": [
+   0.62,
+   0.3
+  ],
+  "states": [
+   "stowed",
+   "held"
+  ],
+  "default": "stowed",
+  "tool": true,
+  "points": {
+   "grip": [
+    0,
+    0
+   ],
+   "tip": [
+    0.6,
+    -0.28
+   ]
+  }
+ },
+ "torch": {
+  "size": [
+   0.2,
+   0.08
+  ],
+  "states": [
+   "stowed",
+   "held"
+  ],
+  "default": "stowed",
+  "tool": true,
+  "points": {
+   "grip": [
+    0,
+    0
+   ],
+   "tip": [
+    0.17,
+    0.03
+   ]
+  }
+ },
+ "boti": {
+  "size": [
+   0.2,
+   0.12
+  ],
+  "states": [
+   "stowed",
+   "held"
+  ],
+  "default": "stowed",
+  "tool": true,
+  "points": {
+   "grip": [
+    0,
+    0
+   ],
+   "tip": [
+    0.16,
+    -0.06
+   ]
+  }
+ },
+ "water": {
+  "size": [
+   0.8,
+   0.1
+  ],
+  "states": [
+   "idle"
+  ],
+  "default": "idle",
+  "depth": 0.012,
+  "footprint": [
+   0,
+   0
+  ],
+  "points": {
+   "surface": [
+    0,
+    -0.02
+   ],
+   "hold": [
+    -0.62,
+    -0.5
+   ],
+   "lift": [
+    -0.66,
+    -0.62
+   ],
+   "center": [
+    0,
+    -0.02
+   ]
+  },
+  "stand": [
+   0.8,
+   0
+  ]
+ },
+ "joint": {
+  "size": [
+   0.34,
+   0.42
+  ],
+  "states": [
+   "idle"
+  ],
+  "default": "idle",
+  "depth": 0.012,
+  "footprint": [
+   0,
+   0
+  ],
+  "points": {
+   "start": [
+    -0.08,
+    -0.42
+   ],
+   "end": [
+    0.08,
+    -0.42
+   ],
+   "center": [
+    0,
+    -0.42
+   ]
+  },
+  "stand": [
+   0.42,
+   0
+  ]
  }
 }

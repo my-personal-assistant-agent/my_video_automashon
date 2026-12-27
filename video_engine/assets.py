@@ -204,7 +204,8 @@ def brief():
             rows.append({"name": n, "kind": "background", "place": e.get("place"), "time": e.get("time"), "desc": e.get("description")})
         else:
             rows.append({"name": n, "kind": "prop", "desc": e.get("description")})
-    return rows[:80]
+    import svg_puppet
+    return (svg_puppet.listing() + rows)[:80]
 
 def find(name, kind):
     cat = catalog()
@@ -241,6 +242,14 @@ def _upload(path, name):
 def make_character(ch, seed, folder):
     """চরিত্রের চেহারার বর্ণনা থেকে একটি দাঁড়ানো ছবি → কাটা → ভাণ্ডারে"""
     look = ch.get("look") or "person"
+    import svg_puppet
+    source = svg_puppet.find(ch.get("asset"), ch.get("id"), ch.get("name"))   # নিজের SVG চরিত্র থাকলে সেটাই আগে
+    if source:
+        import provenance
+        art = svg_puppet.build(source, folder)["main"]
+        provenance.record(art["preview"], "owner_svg", "owner_generated")
+        return {"path": art["preview"], "svg": source, "name": os.path.basename(art["preview"])[:-4], "look": look,
+                "voice": ch.get("voice") or "male", "style": "cartoon", "facing": art["facing"], "mouth_overlay": False}
     if (os.environ.get("CHARACTER_SOURCE") or "puppet") != "image":          # কোডে আঁকা: সামনে/পাশে/পেছনে একই চেহারা
         import puppet, provenance
         voice = ch.get("voice") or "male"
@@ -334,7 +343,11 @@ def prepare(plan, folder):
         cid = ch["id"]
         if cid in cut_["chars"] and os.path.exists(cut_["chars"][cid]["path"]):
             continue
-        e = find(ch.get("asset"), "character") or find(ch.get("name"), "character")
+        import svg_puppet
+        if svg_puppet.find(ch.get("asset"), ch.get("id"), ch.get("name")):
+            e = None
+        else:
+            e = find(ch.get("asset"), "character") or find(ch.get("name"), "character")
         if e is None:
             e = make_character(ch, seed + len(cut_["chars"]), folder)
         cut_["chars"][cid] = e

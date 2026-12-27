@@ -1,12 +1,15 @@
-"""আসল Chromium + PixiJS দিয়ে দরজার দৃশ্যের কয়েকটা ফ্রেম মাপা। চালাতে: RENDER_TEST=1 python -m unittest tests.test_render_smoke"""
+"""আসল Chromium + PixiJS দিয়ে প্রতিটি রেসিপি রেন্ডার ও মাপা। চালাতে: RENDER_TEST=1 python -m unittest tests.test_render_smoke"""
 import os, json, tempfile, unittest
 
 @unittest.skipUnless(os.environ.get("RENDER_TEST") == "1", "RENDER_TEST=1 দিলে চলবে")
 class SmokeTest(unittest.TestCase):
-    def test_door_scene(self):
+    def test_recipe_scenes(self):
         from tests.demo_scene import run
-        for name, qa in run(tempfile.mkdtemp()):
-            self.assertFalse(qa["issues"], f"{name}: {qa['issues']}")
+        for name, state in run(tempfile.mkdtemp(), render=True):
+            clip = state["clips"][0]
+            self.assertTrue(os.path.exists(clip), name)
+            with open(clip + ".json", encoding="utf-8") as f:
+                self.assertEqual(json.load(f)["qa"]["issues"], [], name)
 
 if __name__ == "__main__":
     unittest.main()

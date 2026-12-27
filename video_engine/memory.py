@@ -27,20 +27,33 @@ def scrub(data):
         return [scrub(v) for v in data if not (isinstance(v, str) and blocked(v))]
     return data
 
-def _words(text):
-    return {w[:4] for w in re.findall(r"[\u0980-\u09ffa-z0-9]+", str(text).lower()) if len(w) > 2}
+# প্রায় সব শিরোনামে থাকে: এগুলো মিললেই "একই বিষয়" নয় (How does WiFi work ≠ How does GPS work)
+STOP = set(("how does do did why what when where which who the and for your our are is can will with from into this that "
+            "work works working make makes made get gets about really actually you it its not "
+            "কী কি কেন কীভাবে কিভাবে কখন কোথায় কাজ করে করা করি হয় হলো হল আপনার আমাদের আমরা এই সেই যে যেভাবে "
+            "থেকে জন্য সাথে কত কোন একটা একটি আসলে").split())
 
-def _grams(text):
-    s = " ".join(re.findall(r"[\u0980-\u09ffa-z0-9]+", str(text).lower()))
-    return {s[i:i + 3] for i in range(len(s) - 2)}
+def _tokens(text):
+    rows = re.findall(r"[\u0980-\u09ffa-z0-9]+", str(text).lower())
+    return [w for w in rows if len(w) > 1 and w not in STOP]
+
+def closeness(a, b):
+    """০ (আলাদা) থেকে ১ (একই বিষয়)। সাধারণ প্রশ্ন-শব্দ বাদ দিয়ে মেলানো"""
+    ta, tb = _tokens(a), _tokens(b)
+    x, y = {w[:4] for w in ta}, {w[:4] for w in tb}
+    if not x or not y:
+        return 0.0
+    if x == y:
+        return 1.0
+    same = len(x & y)
+    words = min(same / min(len(x), len(y)), .99) if same >= 2 else 0.0        # ১.০ শুধু হুবহু একই হলে
+    grams = lambda t: {s[i:i + 3] for s in [" ".join(t)] for i in range(len(s) - 2)}
+    g, h = grams(ta), grams(tb)
+    letters = len(g & h) / len(g | h) if g and h else 0.0
+    return max(words if words >= .6 else 0.0, min(letters, .99) if letters >= .5 else 0.0)
 
 def similar(a, b):
-    x, y = _words(a), _words(b)
-    same = len(x & y)
-    if same >= 2 and same / min(len(x), len(y)) >= .6:
-        return True
-    g, h = _grams(a), _grams(b)
-    return bool(g and h) and len(g & h) / len(g | h) >= .45
+    return closeness(a, b) > 0
 
 def repeats(text, past):
     return next((p for p in past if p and similar(text, p)), None)

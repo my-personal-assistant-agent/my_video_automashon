@@ -21,5 +21,20 @@
     const T = at(rig, "torso"), a = angles["uarm_" + side] || 0, b = a + (angles["farm_" + side] || 0);
     return add(add(add(T, at(rig, "uarm_" + side)), rot(at(rig, "farm_" + side), a)), rot(at(rig, "hand_" + side), b));
   }
-  V.rig = { has, reach, wrist, at };
+  // যেকোনো রিগের যেকোনো বিন্দু (মুখ, থাবা, হেম) → rig-root স্থানাঙ্ক। অভিভাবক ধরে ওপরে ওঠা
+  function chain(rig, name, local, angles) {
+    let p = local;
+    for (let part = rig.parts.find(q => q.name === name); part; part = rig.parts.find(q => q.name === part.parent))
+      p = add(part.at, rot(p, angles[part.name] || 0));
+    return p;
+  }
+  function point(rig, name, angles = {}, dir = 1) {
+    const h = rig.height;
+    if (name === "root") return [0, 0];
+    if (name === "hem") return [dir * h * .12, -h * .2];
+    if (name === "mouth") return chain(rig, "head", rig.points?.mouth || rig.mouth || [0, -h * .08], angles);
+    if (name === "head") return chain(rig, "head", [0, -h * .1], angles);
+    return chain(rig, name, [0, 0], angles);             // hand_l / hand_r = কবজি
+  }
+  V.rig = { has, reach, wrist, at, point };
 })(typeof window !== "undefined" ? window : globalThis);

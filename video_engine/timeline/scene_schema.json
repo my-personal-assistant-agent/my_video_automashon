@@ -26,6 +26,13 @@
      "duration": {
       "type": "number",
       "minimum": 0.05
+     },
+     "tool": {
+      "type": "string"
+     },
+     "times": {
+      "type": "number",
+      "minimum": 1
      }
     }
    }
@@ -51,7 +58,13 @@
        "cup",
        "book",
        "phone",
-        "plant"
+       "plant",
+       "plate",
+       "rod",
+       "torch",
+       "boti",
+       "water",
+       "joint"
       ]
      },
      "place": {

@@ -6,6 +6,7 @@
   const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
   const ease = x => .5 - .5 * Math.cos(Math.PI * clamp(x, 0, 1));
   let app, S, world, bg, actors = [], props = [], fx, fxItems = [], caption, bubble, veil, TL = null, objects = [], performanceTime = 0, camNow = [0, 0, 0];
+  let FX = null, shown = [], grabs = [];
 
   const rand = seed => () => (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296;
 
@@ -60,6 +61,12 @@
         objects.push({ ...o, def, art });
       }
     }
+    if (TL) {
+      FX = V22.fx();
+      FX.marks.zIndex = V22.depth(S.ground + .012, 1);          // ঝালাইয়ের বস্তুর ওপরে
+      layer.addChild(FX.marks);
+      world.addChild(FX.top);
+    }
     for (const a of S.actors) {
       const tex = await sheet(a.sheet), shadow = new PIXI.Graphics(), views = {};
       const make = R => {
@@ -74,6 +81,7 @@
           node.zIndex = p.z;
           nodes[p.parent].addChild(node);
           nodes[p.name] = node;
+          if (/^(mouth|eyes)_/.test(p.name)) node.visible = p.name === "mouth_closed" || p.name === "eyes_open";
         }
         let mouth = null;
         if (R.mouth) {
@@ -267,7 +275,7 @@ return { rig: R, root, nodes, mouth, lids };
   function pose(a, st, angles, s, x, y) {
     const R = a.rig, N = a.nodes, sit = st.sit;
     const side = a.viewName === "side";
-    const flip = side ? st.facing === "left" : a.rig.facing !== "front" && st.facing ? (R.facing === "left") === (st.facing === "right") : a.flip;
+    const flip = side ? st.facing === "left" : a.rig.facing !== "front" && st.walk > 0 && st.facing ? (R.facing === "left") === (st.facing === "right") : a.flip;
     a.root.scale.set(flip ? -s : s, s);
     // বসা: শরীর আসনে নামে, সামনে থেকে উরু খাটো দেখায়
     let drop = 0;
@@ -281,7 +289,9 @@ return { rig: R, root, nodes, mouth, lids };
       if (N["shin_" + d]) N["shin_" + d].scale.y = 1 / k;
     }
     if (N.skirt) N.skirt.scale.y = 1 - .3 * sit;
-    N.torso.y = R.parts.find(p => p.name === "torso").at[1];
+    if (N.torso) N.torso.y = R.parts.find(p => p.name === "torso").at[1];
+    if (R.kind === "quadruped" && st.walk > 0)
+      ["leg_fl", "leg_br", "leg_fr", "leg_bl"].forEach((n, i) => angles[n] = .35 * Math.sin(performanceTime * 10 + (i < 2 ? 0 : Math.PI)) * st.walk);
     a.gait = null;
     if (!R.limbs) return;
     if (side && st.walk > 0 && V22.rig.at(R, "shin_r")) {
@@ -322,7 +332,9 @@ return { rig: R, root, nodes, mouth, lids };
   function drawObjects(t, tx, ty, person) {
     for (const o of objects) {
       const st = TL.object(o, t), def = o.def;
-      let x = tx + st.u * bg.width, y = ty + st.v * bg.height, unit = person * V22.world.depthScale(st.v, S.ground), lift = st.lift;
+      let x = tx + st.u * bg.width, y = ty + st.v * bg.height, unit = person * V22.world.depthScale(st.v, S.ground), lift = st.lift, turn = 1;
+      o.art.back.visible = !st.hidden;
+      if (st.hidden) continue;
       let z = V22.depth(st.v, def.pickable ? 3 : o.type === "chair" ? -2 : 0);
       const holder = st.holder && actors.find(a => a.id === st.holder);
       if (holder && V22.rig.has(holder.rig, st.arm)) {
@@ -330,10 +342,11 @@ return { rig: R, root, nodes, mouth, lids };
         for (const n of ["uarm_", "farm_"]) ang[n + st.arm] = holder.nodes[n + st.arm].rotation;
         const w = V22.rig.wrist(holder.rig, st.arm, ang), r = holder.root;
         x = r.x + w[0] * r.scale.x; y = r.y + w[1] * r.scale.y + def.size[1] * unit * .5; lift = 0;
+        if (def.tool) { turn = holder.dir || 1; unit = toolUnit(holder); y = r.y + w[1] * r.scale.y; }
         z = r.zIndex + 2;
       }
       o.art.back.position.set(x, y - lift * unit);
-      o.art.back.scale.set(unit / 1000);
+      o.art.back.scale.set(turn * unit / 1000, unit / 1000);
       o.art.back.zIndex = z;
       o.art.back.visible = !(holder && holder.root.alpha < .5);
       if (o.art.update) {                              // কবজায় ঘোরা
@@ -346,12 +359,130 @@ return { rig: R, root, nodes, mouth, lids };
     }
   }
 
+  // ---------------- রেসিপির ধাপ ও ইফেক্ট ----------------
+  const toolUnit = a => camNow[2] * V22.world.depthScale(a.state.v, S.ground);
+  const anglesOf = a => Object.fromEntries(a.rig.parts.map(p => [p.name, a.nodes[p.name].rotation]));
+  const screenOf = (a, local) => [a.root.x + local[0] * a.root.scale.x, a.root.y + local[1] * a.root.scale.y];
+  function toolOffset(use, who) {                      // হাতিয়ারের grip → tip (পর্দার পিক্সেলে)
+    const a = actors.find(q => q.id === who), o = objects.find(q => q.id === use.o), unit = toolUnit(a);
+    const g = o.def.points.grip, p = o.def.points[use.p];
+    return [(p[0] - g[0]) * unit * (a.dir || 1), (p[1] - g[1]) * unit];
+  }
+  function resolve(ref, t) {
+    if (ref.a) {
+      const a = actors.find(q => q.id === ref.a);
+      const toward = ref.p === "hem" ? Math.sign((actors.find(q => q !== a)?.root.x ?? 0) - a.root.x) || 1 : 1;
+      return screenOf(a, V22.rig.point(a.rig, ref.p, anglesOf(a), toward * Math.sign(a.root.scale.x)));
+    }
+    const o = objects.find(q => q.id === ref.o);
+    const holder = actors.find(a => a.id === TL.object(o, t).holder);
+    if (holder && o.def.tool) {                        // হাতে থাকা হাতিয়ারের বিন্দু = কবজি + দূরত্ব
+      const arm = TL.object(o, t).arm, w = screenOf(holder, V22.rig.wrist(holder.rig, arm, anglesOf(holder))), d = toolOffset({ o: o.id, p: ref.p }, holder.id);
+      return [w[0] + d[0], w[1] + d[1]];
+    }
+    return pointOn(o, ref.p, t, ...camNow);
+  }
+  function runPrims(t) {
+    const ops = S.timeline.ops || [], P = V22.prims;
+    grabs = [];
+    const order = [...actors].sort((a, b) => (a.rig.kind === "quadruped") - (b.rig.kind === "quadruped"));   // মানুষ আগে: প্রাণী তার কাপড় ধরে
+    for (const a of order) {
+      if (!a.state || !ops.some(o => o.who === a.id)) continue;
+      const N = a.nodes, quad = a.rig.kind === "quadruped";
+      a.dir = P.dir(ops, a.id, t);
+      if (a.dir && a.rig.facing !== "front" && !(a.state.walk > 0))
+        a.root.scale.x = Math.abs(a.root.scale.x) * a.dir * (a.rig.facing === "left" ? -1 : 1);
+      const posed = anglesOf(a);
+      P.pose(ops, a.id, t, posed);
+      for (const [n, v] of Object.entries(posed)) if (N[n]) N[n].rotation = v;
+      const off = P.offset(ops, a.id, t);
+      a.root.x += off[0] * a.screen.h / a.tall; a.root.y += off[1] * a.screen.h / a.tall;
+      if (ops.some(o => o.who === a.id && o.kind === "move" && t >= o.t0 && t <= o.end)) a.root.rotation = 0;
+      const shift = off[0] * a.screen.h / a.tall;
+      const limbPoint = limb => limb === "mouth" ? "mouth" : limb;
+      const rest = limb => screenOf(a, V22.rig.point(a.rig, limbPoint(limb), anglesOf(a)));
+      const targets = P.targets(ops, a.id, t, rest, { resolve, offset: toolOffset });
+      for (const [limb, q] of Object.entries(targets)) {
+        if (quad && limb === "mouth") {                // ঘাড় ঘুরিয়ে উচ্চতা, শরীর সরিয়ে দূরত্ব মেলানো
+          const zero = { ...anglesOf(a), neck: 0, head: 0 };
+          const J = V22.rig.point(a.rig, "neck", zero), M = V22.rig.point(a.rig, "mouth", zero);
+          const r = Math.hypot(M[0] - J[0], M[1] - J[1]), a0 = Math.atan2(M[1] - J[1], M[0] - J[0]);
+          const want = (q.pos[1] - a.root.y) / a.root.scale.y - J[1];
+          const turn = V22.clamp(Math.asin(V22.clamp(want / r, -1, 1)) - a0, -1.4, 1.4) * q.w;
+          N.neck.rotation = turn; N.head.rotation = 0;
+          const nx = V22.rig.point(a.rig, "mouth", anglesOf(a))[0];
+          a.root.x += (q.pos[0] - nx * a.root.scale.x - (a.root.x - shift)) * q.w;
+        } else if (limb.startsWith("hand_")) {
+          const side = limb.slice(-1);
+          if (!V22.rig.has(a.rig, side)) continue;
+          const local = [(q.pos[0] - a.root.x) / a.root.scale.x, (q.pos[1] - a.root.y) / a.root.scale.y];
+          const ik = V22.rig.reach(a.rig, side, local);
+          N["uarm_" + side].rotation = ik.uarm; N["farm_" + side].rotation = ik.farm;
+          if (N["hand_" + side]) N["hand_" + side].rotation = 0;
+        }
+      }
+      for (const at of P.attached(ops, a.id, t)) {
+        const goal = resolve(at.to, t), tip = resolve({ a: a.id, p: at.limb }, t);
+        grabs.push({ who: a.id, goal, tip, error: Math.hypot(tip[0] - shift - goal[0], tip[1] - goal[1]) / a.screen.h });
+      }
+      a.shadow.position.x = a.root.x;
+    }
+  }
+  function faces(a, t, say, blink) {
+    const N = a.nodes, forced = TL ? V22.prims.face(S.timeline.ops || [], a.id, t) : [];
+    const pick = (prefix, fallback) => {
+      const name = forced.filter(f => f.startsWith(prefix)).pop() || fallback;
+      const have = Object.keys(N).filter(n => n.startsWith(prefix));
+      for (const n of have) N[n].visible = n === (N[name] ? name : have.find(x => x === "eyes_open" || x === "mouth_closed"));
+    };
+    pick("mouth_", say > .08 ? ["mouth_a", "mouth_o", "mouth_e"][say > .6 ? 0 : 1 + Math.floor(t * 8) % 2] : "mouth_closed");
+    pick("eyes_", blink ? "eyes_closed" : a.emotion === "angry" ? "eyes_angry" : a.emotion === "surprised" || a.emotion === "scared" ? "eyes_shock" : "eyes_open");
+  }
+  function drawEffects(t, tx, ty, person) {
+    shown = [];
+    if (!FX) return;
+    FX.begin();
+    const bgPoint = q => {
+      const unit = person * V22.world.depthScale(q[1], S.ground);
+      return [tx + q[0] * bg.width, ty + q[1] * bg.height + q[2] * unit];
+    };
+    const unit = person * V22.world.depthScale(S.ground, S.ground);
+    for (const o of objects) o.art.back.tint = S.tint;
+    for (const m of S.timeline.marks || []) FX.mark(bgPoint(m.from), bgPoint(m.to), unit);
+    for (const g of grabs) FX.cloth(g.goal, g.tip, unit, 0x3d5c9e);
+    (S.timeline.ops || []).forEach((o, i) => {
+      if (t < o.t0) return;
+      if (o.kind === "link" && t < o.t1) FX.link(resolve(o.a, t), resolve(o.b, t), t, unit);
+      if (o.kind !== "fx") return;
+      const live = t < o.t1, seed = S.seed + i * 101;
+      if (o.fx === "trail") {
+        if (!live && !o.keep) return;
+        const k = V22.ease((t - o.t0) / Math.max(o.t1 - o.t0, .001)), a = bgPoint(o.from), b = bgPoint(o.to_point);
+        FX.mark(a, [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k], unit);
+        shown.push("trail");
+        return;
+      }
+      if (o.fx === "color_shift") {
+        const obj = objects.find(q => q.id === o.at.o);
+        if (obj) { obj.art.back.tint = parseInt(String(o.color || "#ff7a3c").replace("#", ""), 16); shown.push(o.fx); }
+        return;
+      }
+      if (!live) return;
+      const [x, y] = resolve(o.at, t);
+      if (o.fx === "particles") FX.particles(o.type, x, y, t - o.t0, seed, unit);
+      if (o.fx === "light") FX.light(x, y, t, seed, unit, o.flicker);
+      if (o.fx === "smoke") FX.smoke(x, y, t - o.t0, seed, unit);
+      shown.push(o.fx);
+    });
+    FX.end();
+  }
+
   // QA-র জন্য: শেষ আঁকা ফ্রেমের মাপ (ছবি নয়, সংখ্যা)
   function probe(k) {
     frame(k);
     const t = k / FPS;
     const objs = TL ? Object.fromEntries(objects.map(o => { const q = TL.object(o, t); return [o.id, { state: q.state, open: q.open, holder: q.holder }]; })) : {};
-    return { t, k, objects: objs, path_failed: TL ? TL.failed : [], actors: actors.map(a => {
+    return { t, k, effects: shown, attach: grabs.map(g => ({ who: g.who, error: g.error })), objects: objs, path_failed: TL ? TL.failed : [], actors: actors.map(a => {
       const st = a.state, sc = a.screen;
       if (!st) return { id: a.id, x: a.root.x, y: a.root.y, visible: true };
       let hand_err = null;
@@ -426,6 +557,7 @@ return { rig: R, root, nodes, mouth, lids };
         x += (1 - f) * (a.x < .5 ? -1 : 1) * W * .75;
         walk = 1 - f * .2;
       }
+      a.tall = a.tall || 1;
       let rock = Math.sin(tq * 9) * .05 * walk + Math.sin(tq * .9 + a.phase) * .012;
       tilt_ += Math.sin(tq * 7 + a.phase) * say * .05;
       if (["surprised", "excited", "scared"].includes(a.emotion) && tq < .45) hop = .09 * Math.sin(Math.PI * tq / .45) * hpx;
@@ -450,7 +582,7 @@ return { rig: R, root, nodes, mouth, lids };
       const angles = a.rig.limbs ? limbs(st ? { ...a, speaking } : a, tq, say, walk) : {};
       if (st) pose(a, st, angles, s, x, y);
       for (const [name, angle] of Object.entries(angles)) if (N[name]) N[name].rotation = angle;
-      N.torso.scale.set(1, squash);
+      if (N.torso) N.torso.scale.set(1, squash);
       N.head.rotation = tilt_;
       const base = a.rig.parts.find(p => p.name === "head").at;
       N.head.position.set(base[0], base[1] - say * .012 * a.rig.height);
@@ -461,6 +593,7 @@ return { rig: R, root, nodes, mouth, lids };
       }
       const blink = (tq + a.phase) % 3.1 < .12;
       for (const lid of a.lids) lid.visible = blink;
+      faces(a, t, say, blink);
       a.shadow.position.set(x, base_y);
       a.shadow.scale.set(a.rig.width * s * .42, a.rig.width * s * .07);
       a.shadow.zIndex = gy - 1;
@@ -473,7 +606,9 @@ return { rig: R, root, nodes, mouth, lids };
       }
     }
     if (TL) {
+      runPrims(t);
       drawObjects(t, tx, ty, person);
+      drawEffects(t, tx, ty, person);
       for (const a of actors) {                        // দরজার ভেতরে: ফাঁকের বাইরে অংশ দেয়ালের আড়ালে
         const door = a.state && a.state.door && objects.find(o => o.id === a.state.door);
         for (const v of Object.values(a.views)) v.root.mask = null;

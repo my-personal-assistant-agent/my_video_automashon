@@ -1,0 +1,11 @@
+{"name": "goat_pull", "about": "a goat or other four-legged animal bites a person's lungi/cloth and pulls", "roles": {"actor": "quadruped", "target": "cloth"}, "params": {"times": 3},
+ "steps": [
+  {"do": "move", "part": "actor.mouth", "to": "target.hem", "time": 0.6},
+  {"do": "attach", "part": "actor.mouth", "to": "target.hem"},
+  {"do": "face", "part": "target.head", "face": "eyes_shock", "time": 0.4},
+  {"do": "repeat", "times": "$times", "steps": [
+    {"do": "move", "part": "actor.root", "by": [-0.26, 0], "time": 0.25},
+    {"do": "move", "part": "actor.root", "by": [0.12, 0], "time": 0.2}
+  ]},
+  {"do": "detach", "part": "actor.mouth"}
+ ]}

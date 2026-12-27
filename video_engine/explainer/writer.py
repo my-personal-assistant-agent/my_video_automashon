@@ -1,6 +1,6 @@
 """এক্সপ্লেইন ভিডিওর লেখক: বিষয় বাছাই → ওয়েব থেকে তথ্য → স্ক্রিপ্ট + দৃশ্য-নকশা → তথ্য যাচাই।
 ভাইরাল ভিডিও থেকে শুধু কৌশল নেওয়া হয়, কারও স্ক্রিপ্ট নয়।"""
-import json, datetime
+import json, datetime, random
 from llm import _llm, _llm_raw, default_model
 from learning import knowledge, strategy
 from tools.net import safe
@@ -17,8 +17,10 @@ def pick_topic(titles, extra):
     """নতুন বিষয়; আগের কোনোটার কাছাকাছি বা নিষিদ্ধ হলে বাতিল করে আবার চাওয়া হয়"""
     pick = extra.get("creative_strategy") or {}
     past = [t for t in titles if t]
-    rejected = []
-    for _ in range(4):
+    rejected, spare = [], []
+    areas = [a.strip() for a in CATEGORIES.split(",")]
+    random.shuffle(areas)
+    for n in range(6):
         out = _llm(
             "You choose the next topic for a Bangla short EXPLAINER video for ordinary people in Bangladesh. "
             f"Today: {datetime.date.today()}. Allowed areas: {CATEGORIES}. Avoid politics, religion disputes, medical or investment advice. "
@@ -29,13 +31,25 @@ def pick_topic(titles, extra):
             f"Audience analysis: {json.dumps(memory.scrub(extra.get('analyst_brief') or {}), ensure_ascii=False)[:1200]}\n"
             f"Owner notes (they override everything): {json.dumps(extra.get('owner_directives') or {}, ensure_ascii=False)[:1200]}\n"
             f"Already made, choose a clearly DIFFERENT subject area: {json.dumps(past[-60:] + rejected, ensure_ascii=False)}\n"
+            + (f"This time pick from this area only: {areas[n % len(areas)]}.\n" if rejected else "") +
             "Return JSON {topic, question, why_people_care, keywords: [up to 5]}")
         text = f"{out.get('topic', '')} {out.get('question', '')}".strip()
-        if out.get("topic") and not memory.blocked(text) and not memory.repeats(out["topic"], past):
+        name = str(out.get("topic") or "").strip()
+        if not name or memory.blocked(text):
+            rejected.append(name or "(empty)")
+            continue
+        score = max((memory.closeness(name, p) for p in past), default=0.0)
+        if not score:
             return out
-        rejected.append(str(out.get("topic")))
-        print("বিষয় বাতিল (পুরোনো বা নিষিদ্ধ):", rejected[-1][:80])
-    raise RuntimeError("নতুন বিষয় পাওয়া যায়নি, সব পুরোনোর মতো: " + ", ".join(rejected))
+        spare.append((score, n, out))
+        rejected.append(name)
+        print("বিষয় বাতিল (পুরোনোর মতো):", name[:80])
+    # সব চেষ্টায় পুরোনোর সাথে কিছু মিল: রান থামানোর বদলে সবচেয়ে কম মিল থাকা বিষয়। হুবহু পুরোনো বিষয় নেওয়া হয় না
+    spare = sorted((x for x in spare if x[0] < 1), key=lambda x: x[:2])
+    if spare:
+        print("কম মিলের বিষয় নেওয়া হলো:", spare[0][2]["topic"][:80])
+        return spare[0][2]
+    raise RuntimeError("নতুন বিষয় পাওয়া যায়নি, সব হুবহু পুরোনো বা নিষিদ্ধ: " + ", ".join(rejected))
 
 def research(topic):
     """Google Search দিয়ে তথ্য (Gemini grounding)। না পাওয়া গেলে খালি: তখন লেখক সংখ্যা/তারিখ ব্যবহার করবে না"""

@@ -1,0 +1,11 @@
+{"name": "welding", "about": "a person welds a metal joint with a torch; sparks, light and a mark that stays", "roles": {"actor": "human", "tool": "torch", "target": "joint"}, "params": {"times": 1},
+ "steps": [
+  {"do": "move", "part": "tool.tip", "to": "target.start", "time": 0.6},
+  {"together": [
+    {"do": "move", "part": "tool.tip", "to": "target.end", "time": 3},
+    {"do": "particles", "type": "spark", "at": "tool.tip"},
+    {"do": "light", "at": "tool.tip", "flicker": true},
+    {"do": "smoke", "at": "tool.tip"},
+    {"do": "trail", "at": "tool.tip", "keep": true}
+  ]}
+ ]}

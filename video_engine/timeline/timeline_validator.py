@@ -2,6 +2,7 @@
 LLM ছাড়া; একই ইনপুটে একই ফল। দৃশ্য থেকে দৃশ্যে অবস্থান, দরজার অবস্থা, হাতের বস্তু বহন হয় (continuity)।
 """
 import os, json, copy
+from animation import recipes as rc
 
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -16,9 +17,11 @@ RULES = _load("interaction/interaction_rules.json")
 PRESETS = _load("camera/shot_presets.json")
 WORLD = _load("world/walkable_areas.json")
 SCHEMA = _load("timeline/scene_schema.json")
+RECIPES = rc.load(types=TYPES)
 PLACE_U = {"door": {"left": .22, "center": .34, "right": .48}, "chair": {"left": .2, "center": .5, "right": .8},
            "table": {"left": .24, "center": .42, "right": .72},
-           "plant": {"left": .12, "center": .5, "right": .86}}
+           "plant": {"left": .12, "center": .5, "right": .86},
+           "water": {"left": .6, "center": .68, "right": .8}, "joint": {"left": .26, "center": .6, "right": .74}}
 
 def check_schema(value, schema=SCHEMA, at="scene"):
     """JSON Schema-র যে অংশ আমরা ব্যবহার করি: type, required, properties, items, enum, minimum"""
@@ -55,7 +58,7 @@ def clean_objects(rows):
             del o["on"]
         if kind == "table":
             tables.append(o.get("id"))
-        if kind not in TYPES or TYPES[kind].get("pickable"):
+        if kind not in TYPES or TYPES[kind].get("pickable") or TYPES[kind].get("tool"):
             o.pop("place", None)                       # হাতে তোলার জিনিস টেবিলের ওপর বসে, place লাগে না
             continue
         word = str(o.get("place") or "").lower()
@@ -75,6 +78,27 @@ def clean_objects(rows):
             o["on"] = tables[0]
     return rows
 
+def recipe_objects(actions, objects):
+    """রেসিপির দরকারি জিনিস পরিকল্পনায় না থাকলে নিজে যোগ করা (এজন্য ভিডিও আটকায় না)"""
+    objects = [dict(o) if isinstance(o, dict) else o for o in objects] if isinstance(objects, list) else objects
+    if not isinstance(objects, list):
+        return objects
+    have = lambda kind: any(isinstance(o, dict) and o.get("type") == kind for o in objects)
+    for act in actions if isinstance(actions, list) else []:
+        r = RECIPES.get(act.get("type")) if isinstance(act, dict) else None
+        for role in ("tool", "target"):
+            kind = (r or {}).get("roles", {}).get(role)
+            if not kind or kind not in TYPES or have(kind):
+                continue
+            if TYPES[kind].get("pickable"):
+                if not have("table"):
+                    objects.append({"id": "table", "type": "table", "place": "center"})
+                table = next(o for o in objects if o.get("type") == "table")
+                objects.append({"id": kind, "type": kind, "on": table["id"]})
+            else:
+                objects.append({"id": kind, "type": kind, "place": "center"})
+    return objects
+
 def location(scene):
     b = scene.get("background") or {}
     b = b if isinstance(b, dict) else {"prompt": b}
@@ -84,12 +108,15 @@ def _objects(rows, ground, unit_u):
     out = {}
     for o in rows:
         d = TYPES[o["type"]]
-        if d.get("pickable"):
+        if d.get("pickable") or d.get("tool"):
             continue
         u = PLACE_U[o["type"]][o.get("place") or "center"]
         state = o.get("state") if o.get("state") in d["states"] else d["default"]
         side = -1 if o["type"] == "table" and u > .55 else 1          # ডান দিকের টেবিলে জিনিস বাঁ কিনারে (চরিত্র সেদিকে দাঁড়ায়)
         out[o["id"]] = {"id": o["id"], "type": o["type"], "u": u, "v": round(ground + d["depth"], 4), "state": state, "lift": 0, "side": side}
+    for o in rows:                                             # হাতিয়ার: হাতে না নেওয়া পর্যন্ত অদৃশ্য
+        if TYPES[o["type"]].get("tool"):
+            out[o["id"]] = {"id": o["id"], "type": o["type"], "u": .5, "v": ground, "state": "stowed", "lift": 0, "side": 1}
     for o in rows:                                             # ছোট জিনিস টেবিলের ওপর
         d = TYPES[o["type"]]
         if not d.get("pickable"):
@@ -104,7 +131,7 @@ def _objects(rows, ground, unit_u):
 def build(actions, objects, actors, speaker, speech, bg, angle_k=1.0, state=None, fps=30):
     """actors: [{id, x, tall}] ; bg: {w, h, ground, person} ; state: আগের দৃশ্য থেকে (একই জায়গা হলে)।
     ফল: {timeline, lead, duration, errors, state}। errors থাকলে timeline=None"""
-    objects = clean_objects(objects)          # পুরোনো checkpoint-এর পরিকল্পনাতেও কাজ করে
+    objects = clean_objects(recipe_objects(actions, objects))          # পুরোনো checkpoint-এর পরিকল্পনাতেও কাজ করে
     errors = check_schema({"actions": actions, "objects": objects})
     if errors:
         return {"timeline": None, "lead": 0.0, "duration": speech, "errors": errors, "state": state}
@@ -112,13 +139,17 @@ def build(actions, objects, actors, speaker, speech, bg, angle_k=1.0, state=None
     unit_u = bg["person"] * angle_k * bg["h"] / bg["w"]        # এক চরিত্র-উচ্চতা = কতটা u
     area = {"u": WORLD["default"]["u"], "v": [round(ground - WORLD["default"]["above"], 4), round(ground + WORLD["default"]["below"], 4)]}
     state = copy.deepcopy(state) if state else {"objects": _objects(objects, ground, unit_u), "actors": {}}
+    for oid, o in _objects(objects, ground, unit_u).items():    # এই দৃশ্যে নতুন আসা জিনিস
+        state["objects"].setdefault(oid, o)
     world, start_world = state["objects"], copy.deepcopy(state["objects"])
+    marks, ops, expects = list(state.get("marks") or []), [], []
+    recipe_start = None
     count_k = {1: 1, 2: .9, 3: .78}.get(len(actors), .78)
     live = {}
     for a in actors:
         old = state["actors"].get(a["id"])
         live[a["id"]] = {"u": a["x"], "v": ground, "sitting": False, "hidden": False, "holding": None, **(old or {}),
-                         "k": count_k * a.get("tall", 1.0)}
+                         "k": count_k * a.get("tall", 1.0), "rig": a.get("rig", "human")}
     solid = [(o["u"], TYPES[o["type"]]["footprint"][0] * unit_u / 2 + .03) for o in world.values() if o["type"] in ("table", "chair")]
     for p in live.values():                                    # আসবাবের ভেতর থেকে শুরু নয়: কাছের ফাঁকা জায়গা
         if p["hidden"] or p["sitting"]:
@@ -171,14 +202,127 @@ def build(actions, objects, actors, speaker, speech, bg, angle_k=1.0, state=None
     def arm_for(who, u):
         return "l" if u < live[who]["u"] else "r"
 
+    def recipe(n, act, who):
+        """রেসিপি → t0, t1-সহ মৌলিক ধাপ"""
+        nonlocal clock, recipe_start
+        r, p, where = RECIPES[act["type"]], live[who], f"action[{n}] {act['type']}"
+        roles = r["roles"]
+        if roles["actor"] != p["rig"]:
+            return errors.append(f"{where}: এটা {roles['actor']}-এর কাজ, {who} তা নয়")
+        if p["sitting"] or p["hidden"]:
+            return errors.append(f"{where}: চরিত্রকে দাঁড়ানো ও দৃশ্যে থাকতে হবে")
+        pick = lambda kind, given: world.get(given) if given and world.get(given, {}).get("type") == kind else \
+            next((o for o in world.values() if o["type"] == kind), None)
+        tool = pick(roles["tool"], act.get("tool")) if roles.get("tool") else None
+        obj = other = None
+        if roles.get("target") == "cloth":
+            other = str(act.get("target") or "").split(".")[0]
+            if other not in live or other == who or live[other]["hidden"]:
+                return errors.append(f"{where}: target '{act.get('target')}' দৃশ্যের অন্য চরিত্র হতে হবে")
+        elif roles.get("target"):
+            obj = pick(roles["target"], act.get("target"))
+            if not obj:
+                return errors.append(f"{where}: {roles['target']} দৃশ্যে নেই")
+        if tool and p["holding"]:
+            return errors.append(f"{where}: হাত খালি নেই")
+        # কোথায় দাঁড়াবে
+        if other:
+            goal = live[other]
+            side = 1 if p["u"] >= goal["u"] else -1
+            to = [clamp_u(goal["u"] + side * (.5 if p["rig"] == "quadruped" else .35) * unit_u * goal["k"]), goal["v"]]
+        elif obj and TYPES[obj["type"]].get("pickable"):
+            side = obj.get("side", 1)
+            to = stand(obj, who, act["type"])
+        else:
+            side = -1
+            to = [clamp_u(obj["u"] - TYPES[obj["type"]]["stand"][0] * unit_u * p["k"]), ground] if obj else [p["u"], p["v"]]
+        go(who, to)                                     # আসবাব ঘুরে হাঁটা
+        ref_u = live[other]["u"] if other else obj["u"] if obj else p["u"] + .1
+        face = 1 if ref_u >= p["u"] else -1
+        arm = "l" if face < 0 else "r"
+        steps, total = rc.flatten(r, rc.times_of(r, act.get("times")))
+        t0, end = clock, round(clock + total, 3)
+        recipe_start = t0 if recipe_start is None else recipe_start
+
+        def ref(text):
+            role, _, name = text.partition(".")
+            if role == "actor" or (role == "target" and other):
+                aid = who if role == "actor" else other
+                name = {"hand": "hand_" + arm, "hand2": "hand_" + ("r" if arm == "l" else "l")}.get(name, name)
+                return {"a": aid, "p": name}
+            o = tool if role == "tool" else obj
+            return {"o": o["id"], "p": name}
+
+        def world_point(text):
+            o = obj if text.startswith("target.") else None
+            if not o:
+                return None
+            q = TYPES[o["type"]]["points"][text.split(".")[1]]
+            return [round(o["u"] + q[0] * unit_u, 4), o["v"], q[1] - o.get("lift", 0)]
+
+        ops.append({"kind": "dir", "who": who, "dir": face, "t0": round(t0, 3), "t1": end})
+        if tool:
+            events.append({"object": tool["id"], "kind": "hold", "actor": who, "arm": arm, "t": round(t0, 3)})
+            events.append({"object": tool["id"], "kind": "stow", "t": end + .3})
+        last, attached = {}, {}
+        for a, b, s in steps:
+            do, a, b = s["do"], round(t0 + a, 3), round(t0 + b, 3)
+            row = {"t0": a, "t1": b, "end": end}
+            if do == "move":
+                role, _, name = s["part"].partition(".")
+                if name == "root":
+                    ops.append({**row, "kind": "root", "who": who, "dx": s["by"][0] * face * p["k"], "dy": s["by"][1] * p["k"]})
+                    continue
+                limb = "hand_" + arm if role == "tool" else ref(s["part"])["p"]
+                op = {**row, "kind": "move", "who": who, "limb": limb, "to": ref(s["to"])} if s.get("to") else None
+                if op is None:
+                    continue
+                if role == "tool":
+                    op["use"] = {"o": tool["id"], "p": name}
+                    point = world_point(s["to"])
+                    if point:
+                        last[s["part"]] = point
+                ops.append(op)
+            elif do == "attach":
+                attached[s["part"]] = len(ops)
+                ops.append({**row, "kind": "attach", "who": who, "limb": ref(s["part"])["p"], "to": ref(s["to"]), "t1": end})
+            elif do == "detach" and s["part"] in attached:
+                ops[attached[s["part"]]]["t1"] = a
+            elif do == "pose":
+                ops.append({**row, "kind": "pose", "who": who, "angles": s["angles"], "t1": b})
+            elif do == "face":
+                aid = ref(s["part"])["a"] if s.get("part") else who
+                ops.append({**row, "kind": "face", "who": aid, "face": s["face"]})
+            elif do == "link":
+                ops.append({**row, "kind": "link", "a": ref(s["from"]), "b": ref(s["to"]), "t1": end})
+            else:                                                    # ইফেক্ট
+                fx = {**row, "kind": "fx", "fx": do, "at": ref(s["at"]), "type": s.get("type"), "flicker": bool(s.get("flicker")), "color": s.get("color")}
+                if do == "trail":
+                    # একই দলের move-এর আগের ও পরের বিন্দু = দাগের দুই প্রান্ত
+                    moves = [(x, y) for x, y, m in steps if m.get("do") == "move" and m.get("part") == s["at"]]
+                    this = next((i for i, (x, _) in enumerate(moves) if round(t0 + x, 3) == a), None)
+                    goals = [world_point(m["to"]) for _, _, m in steps if m.get("do") == "move" and m.get("part") == s["at"] and m.get("to")]
+                    if this is None or this < 1 or not goals[this - 1] or not goals[this]:
+                        continue
+                    fx.update({"from": goals[this - 1], "to_point": goals[this], "keep": bool(s.get("keep"))})
+                    if s.get("keep"):
+                        marks.append({"from": goals[this - 1], "to": goals[this]})
+                ops.append(fx)
+                expects.append(do)
+        out[who].append({"type": act["type"], "t0": round(t0, 3), "t1": end})
+        clock = end
+
     speak_done = False
     for n, act in enumerate(actions):
         who, typ, target = act["actor"], act["type"], act.get("target")
         where = f"action[{n}] {typ}"
-        if typ not in ACTIONS:
+        if typ not in ACTIONS and typ not in RECIPES:
             errors.append(f"{where}: অজানা action"); continue
         if who not in live:
             errors.append(f"{where}: অজানা চরিত্র {who}"); continue
+        if typ in RECIPES:
+            recipe(n, act, who)
+            continue
         p, spec = live[who], ACTIONS[typ]
         dur = float(act.get("duration") or spec["duration"])
         obj = world.get(target) if target else None
@@ -269,8 +413,10 @@ def build(actions, objects, actors, speaker, speech, bg, angle_k=1.0, state=None
         add(speaker, "speak", speech)
     elif lead is None:
         lead = clock if speaker == "narrator" else 0.0
+    if recipe_start is not None and speaker == "narrator" and not speak_done:
+        lead = min(recipe_start, 6.0)                        # রেসিপি চলার সাথে সাথেই বর্ণনা
     duration = max(clock, lead + speech)
-    if lead > 6 or duration - lead - speech > 5:
+    if lead > 6 or duration - lead - speech > (8 if ops else 5):
         return {"timeline": None, "lead": 0.0, "duration": speech, "state": state,
                 "errors": [f"কথার আগে ({lead:.1f}s) বা পরে ({duration - lead - speech:.1f}s) action অনেক লম্বা; কিছু action অন্য দৃশ্যে দিন"]}
 
@@ -280,8 +426,10 @@ def build(actions, objects, actors, speaker, speech, bg, angle_k=1.0, state=None
         cues.append({"start": 0, "type": "follow", "target": mover})
     cues.append({"start": round(lead if mover else 0, 3), "type": "medium" if mover else "wide", "target": speaker if speaker in live else (mover or next(iter(live)))})
 
-    state["actors"] = {aid: {k: v for k, v in p.items() if k != "k"} for aid, p in live.items()}
+    state["actors"] = {aid: {k: v for k, v in p.items() if k not in ("k", "rig")} for aid, p in live.items()}
+    old_marks, state["marks"] = list(state.get("marks") or []), marks[-40:]
     timeline = {
+        "ops": ops, "marks": old_marks, "effects": sorted(set(expects)),
         "area": area, "poses": POSES, "types": TYPES, "presets": PRESETS, "events": events, "camera": cues,
         "objects": list(start_world.values()),
         "obstacles": [{"u": o["u"], "v": o["v"], "w": round(TYPES[o["type"]]["footprint"][0] * unit_u, 4), "d": TYPES[o["type"]]["footprint"][1]}

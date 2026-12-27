@@ -1,0 +1,8 @@
+{"name": "eat", "about": "a seated or standing person eats from a plate on a table", "roles": {"actor": "human", "target": "plate"}, "params": {"times": 3},
+ "steps": [
+  {"do": "repeat", "times": "$times", "steps": [
+    {"do": "move", "part": "actor.hand", "to": "target.top", "time": 0.45},
+    {"together": [{"do": "move", "part": "actor.hand", "to": "actor.mouth", "time": 0.5}, {"do": "face", "face": "mouth_a", "time": 0.5}]},
+    {"together": [{"do": "face", "face": "mouth_o", "time": 0.3}, {"do": "particles", "type": "crumb", "at": "actor.mouth", "time": 0.3}]}
+  ]}
+ ]}

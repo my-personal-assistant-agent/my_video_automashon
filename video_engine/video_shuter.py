@@ -92,7 +92,7 @@ def direct(s):
 ANGLE_K = {"wide": .8, "medium": 1.0, "close": 1.25}
 MODULES = ("world/world_coordinates.js", "world/collision.js", "world/path_planner.js", "world/depth_sort.js",
            "interaction/object_state.js", "interaction/object_art.js", "animation/rig_adapter.js", "animation/character_controller.js",
-           "camera/camera_controller.js", "timeline/timeline_runner.js", "stage.js")
+           "camera/camera_controller.js", "timeline/timeline_runner.js", "animation/primitives.js", "animation/effects.js", "stage.js")
 PAGE = '<!doctype html><meta charset="utf-8"><body style="margin:0"><script src="/pixi.js"></script>' + "".join(f'<script src="/{m}"></script>' for m in MODULES)
 
 def add_timeline(plan, sc, spec, world):
@@ -101,7 +101,7 @@ def add_timeline(plan, sc, spec, world):
     objects = [{k: v for k, v in o.items() if k != "location" and v is not None} for o in plan.get("objects") or []
                if " ".join(str(o.get("location", "")).lower().split())[:120] == loc]
     actions = sc.get("actions") or []
-    if not actions and not objects:
+    if not actions and not objects and not (world.get(loc) or {}).get("marks"):
         return []
     from PIL import Image
     with Image.open(spec["bg"]) as im:
@@ -111,7 +111,7 @@ def add_timeline(plan, sc, spec, world):
     if old:                                                    # নতুন চরিত্র আগের অবস্থা পায় না
         old = {**old, "actors": {k: v for k, v in old["actors"].items() if k in ids}}
     speech = len(spec["env"]) / ANIM_FPS
-    res = tv.build(actions, objects, [{"id": a["id"], "x": a["x"], "tall": a["tall"]} for a in spec["actors"]],
+    res = tv.build(actions, objects, [{"id": a["id"], "x": a["x"], "tall": a["tall"], "rig": a["rig"].get("kind", "human")} for a in spec["actors"]],
                    sc.get("speaker"), speech, bg, ANGLE_K[spec["angle"]], old)
     if res["errors"]:
         return res["errors"]
@@ -150,7 +150,7 @@ def scene_spec(s, i):
         voice = next((c.get("voice") for c in plan["characters"] if c["id"] == cid), "male")
         actors.append({"id": cid, "sheet": man["chars"][cid]["sheet"], "rig": rig, "views": {v: ch["variants"][v] for v in ("side", "back") if v in ch["variants"]}, "x": x, "speaking": speaking, "emotion": mine,
                        "enter": cid not in prev, "flip": rig["facing"] in ("left", "right") and (rig["facing"] == "left") == right,
-                       "tall": CHAR_H.get(voice, 1.0), "phase": (j * 1.7 + len(cid)) % 6.28})
+                       "tall": rig.get("height_frac", 1.0) if rig.get("kind") == "quadruped" else CHAR_H.get(voice, 1.0), "phase": (j * 1.7 + len(cid)) % 6.28})
     props = []
     for pk in sc.get("prop_keys") or []:
         p = man["props"].get(pk)
@@ -174,6 +174,10 @@ def timeline(s):
         for _ in range(2):                                     # ভুল হলে পরিকল্পক ভুলটা দেখে শুধরে দেয়
             if not (errors and strict() and scene_planner.repair(s["plan"], i, errors)):
                 break
+            errors = add_timeline(s["plan"], sc, spec, world)
+        if errors and any(a.get("type") in tv.RECIPES for a in sc.get("actions") or []):
+            print("রেসিপি বসানো গেল না, ওই কাজ বাদ:", errors[:3])   # বাড়তি কাজের জন্য পুরো রান থামবে না
+            sc["actions"] = [a for a in sc["actions"] if a.get("type") not in tv.RECIPES]
             errors = add_timeline(s["plan"], sc, spec, world)
         if errors:
             if strict():
@@ -243,7 +247,8 @@ def shoot(s):
                             qa = animation_checks.check([page.evaluate("k => window.stage.probe(k)", k)
                                                          for k in animation_checks.sample_frames(spec["frames"])], spec["timeline"])
                             if animation_checks.failed(qa):
-                                if strict():
+                                only_recipe = all(i.startswith(("attach", "effects")) for i in qa["issues"])
+                                if strict() and not only_recipe:
                                     raise animation_checks.ActionError(paths.index(out), qa["issues"])
                                 print("অ্যানিমেশন QA সতর্কতা:", qa["issues"][:3])
                         with open(out + ".json", "w", encoding="utf-8") as f:
@@ -261,6 +266,8 @@ def shoot(s):
                             raise RuntimeError(f"ffmpeg exit {code}: {err[-500:]}")
                         os.replace(out + ".part", out)
                         print(f"দৃশ্য {os.path.basename(out)}: {spec['frames']} ফ্রেম, {time.time() - started:.0f}s")
+                    except animation_checks.ActionError:       # পরিচালক/পরিকল্পক শুধরাবে; এখানে গিলে ফেলা নয়
+                        raise
                     except Exception as e:
                         detail = "; ".join(errors[-3:])
                         print("দৃশ্য শ্যুট ব্যর্থ:", type(e).__name__, str(e)[:400], detail)

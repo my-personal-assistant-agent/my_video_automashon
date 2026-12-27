@@ -34,6 +34,7 @@ jobs:
             video_engine/graph_state.sqlite
             video_engine/vendor
             video_engine/animation_library
+            video_engine/animation/missing.json
           key: state-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: state-
       - name: ফাইল যাচাই
@@ -73,6 +74,7 @@ jobs:
             video_engine/graph_state.sqlite
             video_engine/vendor
             video_engine/animation_library
+            video_engine/animation/missing.json
           key: state-${{ github.run_id }}-${{ github.run_attempt }}
       - name: schedule চালু রাখা
         if: always()

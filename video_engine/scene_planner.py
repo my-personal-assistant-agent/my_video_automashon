@@ -6,6 +6,27 @@ from learning import skills
 from timeline import timeline_validator as tv
 from tools.net import safe
 
+MISSING = os.path.join(os.path.dirname(os.path.abspath(__file__)), "animation", "missing.json")
+
+def recipe_help():
+    """LLM-কে দেওয়া রেসিপির তালিকা"""
+    rows = [f"{n} (actor: {r['roles']['actor']}, tool: {r['roles'].get('tool')}, target: {r['roles'].get('target')}): {r.get('about', '')}"
+            for n, r in tv.RECIPES.items()]
+    return ("Recipe actions (ready-made activities, give {actor, type, target, tool, times}; for target 'cloth' write "
+            "'<character_id>.lungi'; a quadruped actor must be an animal character visible in the scene): " + "; ".join(rows) + ". ")
+
+def note_missing(types):
+    """যে কাজের রেসিপি নেই সেটা টুকে রাখা (recipe_lab.py দিয়ে পরে বানানো যায়)"""
+    try:
+        with open(MISSING, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        data = {}
+    for t in types:
+        data[t] = data.get(t, 0) + 1
+    with open(MISSING, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=1)
+
 SKILLS = ("environment_interaction", "character_acting", "scene_continuity", "camera_language")
 
 def plan_actions(plan):
@@ -16,7 +37,7 @@ def plan_actions(plan):
     prompt = (
         "You block the acting for a 2D cut-out cartoon. Add movement and object use ONLY where the story calls for it; most "
         "scenes need 0-1 actions, never more than 3, and movement before a line should stay short. "
-        f"Actions: {', '.join(tv.ACTIONS)}. Object types: {', '.join(tv.TYPES)}. "
+        f"Actions: {', '.join(tv.ACTIONS)}. Object types: {', '.join(tv.TYPES)}. " + recipe_help() +
         "Use a plant (foreground decoration) only if it fits the place. "
         "Never place two visible standing characters at the same position; use left, center and right spacing, and keep at least "
         "0.16 world units between them. If a scene has no explicit interaction, prefer 0 actions and stable separated blocking. "
@@ -53,7 +74,21 @@ def _objects(res):
     return [o for group in by_place.values() for o in tv.clean_objects(group)]
 
 def _actions(rows):
-    return [{k: str(a[k]) for k in ("actor", "type", "target") if a.get(k)} for a in rows or [] if isinstance(a, dict)]
+    out, unknown = [], []
+    for a in rows or []:
+        if not isinstance(a, dict):
+            continue
+        row = {k: str(a[k]) for k in ("actor", "type", "target", "tool") if a.get(k)}
+        if str(a.get("times", "")).isdigit() and int(a["times"]) > 0:
+            row["times"] = int(a["times"])
+        if row.get("type") and row["type"] not in tv.ACTIONS and row["type"] not in tv.RECIPES:
+            unknown.append(row["type"])                   # অচেনা কাজ: ভিডিও আটকাবে না, তালিকায় যাবে
+        else:
+            out.append(row)
+    if unknown:
+        print("রেসিপি নেই, বাদ:", unknown)
+        note_missing(unknown)
+    return out
 
 def repair(plan, i, problems):
     """i নম্বর দৃশ্যের ব্যর্থ action ভুলের বিবরণ দেখিয়ে আবার লেখানো। বদলাতে পারলে True"""
@@ -62,7 +97,7 @@ def repair(plan, i, problems):
     try:
         res = _llm(
             "This cartoon scene's blocking failed validation. Keep the same story intent and fix it; do not simply delete "
-            f"the actions the story needs. Actions: {', '.join(tv.ACTIONS)}. Object types: {', '.join(tv.TYPES)}. "
+            f"the actions the story needs. Actions: {', '.join(tv.ACTIONS)}. Object types: {', '.join(tv.TYPES)}. " + recipe_help() +
             "A closed door needs open_door before enter_room; pick_up needs a cup/book/phone that is on a table. "
             "An object's place is exactly one of left, center, right (never a room name).\n"
             f"Line: {scene.get('narration_bn')}\nSpeaker: {scene.get('speaker')}\nVisible: {scene.get('shot')}\n"
