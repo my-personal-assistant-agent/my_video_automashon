@@ -89,6 +89,8 @@ def direct(s):
             print("পরিচালনার পরামর্শ পাওয়া যায়নি, সাধারণ মান:", type(e).__name__)
     return {"notes": [saved.get(k, {"gesture": "none", "effect": "none"}) for k in keys]}
 
+import live_props
+
 ANGLE_K = {"wide": .8, "medium": 1.0, "close": 1.25}
 MODULES = ("world/world_coordinates.js", "world/collision.js", "world/path_planner.js", "world/depth_sort.js",
            "interaction/object_state.js", "interaction/object_art.js", "animation/rig_adapter.js", "animation/character_controller.js",
@@ -156,8 +158,15 @@ def scene_spec(s, i):
         p = man["props"].get(pk)
         if p:
             raw = next((q for q in sc.get("props") or [] if q.get("key") == pk), {})
-            props.append({"sheet": p["sheet"], "frame": p["frame"], "u": float(raw.get("u") or .85),
-                          "scale": float(raw.get("scale") or p["height_frac"])})
+            item = {"sheet": p["sheet"], "frame": p["frame"], "u": float(raw.get("u") or .85),
+                    "scale": float(raw.get("scale") or p["height_frac"]), "anim": str(raw.get("anim") or "").split()}
+            art = live_props.find(raw.get("asset") or pk)          # SVG থাকলে নড়বে, না থাকলে স্থির ছবি
+            if art:
+                try:
+                    item["live"] = live_props.layers(art)
+                except Exception as ex:
+                    print("প্রপের SVG পড়া যায়নি:", pk, ex)
+            props.append(item)
     time_ = sc.get("time") or bg["time"]
     tint = 0xffffff if time_ == bg["time"] else {"dusk": 0xffdcc8, "night": 0x8ca0ff}.get(time_, 0xffffff)
     return {"frames": max(int(round(total * FPS)), 2), "bg": bg["image"], "ground": bg["ground_y"], "person": bg["person_height"],

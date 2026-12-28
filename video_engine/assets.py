@@ -246,6 +246,7 @@ def make_character(ch, seed, folder):
     source = svg_puppet.find(ch.get("asset"), ch.get("id"), ch.get("name"))   # নিজের SVG চরিত্র থাকলে সেটাই আগে
     if source:
         import provenance
+        source = svg_puppet.dress(source, ch.get("outfit"), folder)   # পোশাক বদল
         art = svg_puppet.build(source, folder)["main"]
         provenance.record(art["preview"], "owner_svg", "owner_generated")
         return {"path": art["preview"], "svg": source, "name": os.path.basename(art["preview"])[:-4], "look": look,

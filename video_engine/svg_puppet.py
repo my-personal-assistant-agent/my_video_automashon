@@ -4,6 +4,7 @@
 প্রতিটি অংশ <g id data-parent data-pivot="x,y" data-z>। মুখ-চোখ: mouth_closed|a|o|e, eyes_open|closed|angry|shock (parent=head)।
 <svg>-তে ঐচ্ছিক: data-rig="quadruped", data-facing, data-look, data-voice, data-height (মানুষের তুলনায়), data-mouth="x,y"।"""
 import os, copy, glob, hashlib
+import wardrobe
 import xml.etree.ElementTree as ET
 from PIL import Image
 
@@ -15,16 +16,41 @@ NEEDED = {"human": ("torso", "head", "uarm_l", "farm_l", "hand_l", "uarm_r", "fa
           "quadruped": ("body", "neck", "head", "leg_fl", "leg_fr", "leg_bl", "leg_br")}
 
 # ---------------- এক ফাইলে সব দিক (view_front, view_side, view_back) ----------------
-SHEET_DIRS = [ROOT, os.path.join(BASE, "assets", "character")]
+CACHE = os.path.join(BASE, ".hf_assets")                  # HF থেকে নামানো চরিত্র ও প্রাণী
+SHEET_DIRS = [os.path.join(CACHE, "characters"), ROOT, os.path.join(BASE, "assets", "character")]
+_fetched = []
+
+def fetch():
+    """HF dataset-এর assets/characters/ ও assets/animal/ থেকে SVG নামানো (প্রতি রানে একবার)"""
+    if _fetched:
+        return
+    _fetched.append(True)
+    try:
+        from tools import hf_tools as store
+        if not store.enabled():
+            return
+        for remote, local in (("assets/characters", "characters"), ("assets/animal", "animal"), ("assets/animals", "animal")):
+            for item in store.list_files(remote):
+                rel = item["path"][len(remote) + 1:]
+                if not rel.lower().endswith(".svg") or ".." in rel:
+                    continue
+                if local == "animal" and "/" not in rel:          # animal/cow.svg → cow/side.svg
+                    rel = f"{rel[:-4]}/side.svg"
+                dest = os.path.join(CACHE, local, rel)
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                store.get_file(item["path"], dest)
+    except Exception as e:
+        print("HF থেকে চরিত্র আনা যায়নি:", type(e).__name__, str(e)[:120])
 FACE = ("eyes_", "mouth_")
 ROBOT_LIKE = ("robot", "animal")
 
 def sheets():
     """{ফাইলের নাম (ছোট হাতের): পথ}। এগুলো থাকলে কেবল এরাই অভিনয় করে"""
+    fetch()
     out = {}
-    for folder in SHEET_DIRS:
+    for folder in SHEET_DIRS:                                   # HF-এরটা আগে, একই নাম থাকলে সেটাই
         for path in sorted(glob.glob(os.path.join(folder, "*.svg"))):
-            out[os.path.splitext(os.path.basename(path))[0].lower()] = path
+            out.setdefault(os.path.splitext(os.path.basename(path))[0].lower(), path)
     return out
 
 def _meta(path):
@@ -40,13 +66,40 @@ def find_sheet(*names):
             if n in (stem, stem.split("_")[0], str(_meta(path).get("data-name", "")).strip().lower()):
                 return path
 
+def animals():
+    """{নাম: ফোল্ডার}: চারপেয়ে রিগের প্রাণী-পাখি (assets/characters/<নাম>/side.svg)"""
+    fetch()
+    out = {}
+    for base in (os.path.join(CACHE, "animal"), ROOT):
+        for path in sorted(glob.glob(os.path.join(base, "*", "side.svg"))):
+            if _meta(path).get("data-rig") == "quadruped":
+                out.setdefault(os.path.basename(os.path.dirname(path)).lower(), os.path.dirname(path))
+    return out
+
+def find_animal(*names):
+    table = animals()
+    for n in names:
+        n = str(n or "").strip().lower()
+        for stem, folder in table.items():
+            if n and n in (stem, str(_meta(os.path.join(folder, "side.svg")).get("data-name", "")).lower()):
+                return folder
+
+def dress(source, outfit, folder):
+    return wardrobe.dress(source, outfit, folder)
+
 def cast_brief():
     """লেখকের জন্য: কারা আছে"""
     rows = []
     for stem, path in sheets().items():
         a = _meta(path)
         rows.append({"id": stem.split("_")[0], "name": a.get("data-name", stem), "voice": a.get("data-voice") or "male",
-                     "look": ", ".join(x for x in (a.get("data-type"), a.get("data-dress")) if x), "role": a.get("data-role", "")})
+                     "look": ", ".join(x for x in (a.get("data-type"), a.get("data-dress")) if x), "role": a.get("data-role", ""),
+                     "outfits": [] if wardrobe.locked(stem, a) else sorted(wardrobe.PRESETS)})
+    if rows:                                          # নিজের মানুষ-চরিত্র থাকলে প্রাণীরাও তালিকায়
+        for stem, folder in animals().items():
+            a = _meta(os.path.join(folder, "side.svg"))
+            rows.append({"id": stem, "name": a.get("data-name", stem), "voice": a.get("data-voice") or "child",
+                         "look": a.get("data-look", stem), "role": "animal", "outfits": []})
     return rows
 
 def cast(characters):
@@ -56,6 +109,10 @@ def cast(characters):
         return characters
     used = {}
     for ch in characters:
+        animal = find_animal(ch.get("asset"), ch.get("id"), ch.get("name"))
+        if animal:                                    # প্রাণীকে মানুষের রিগ দেওয়া হবে না
+            ch["asset"] = os.path.basename(animal).lower()
+            continue
         path = find_sheet(ch.get("asset"), ch.get("id"), ch.get("name"))
         if path:
             ch["asset"] = os.path.splitext(os.path.basename(path))[0].lower()
@@ -133,7 +190,7 @@ def split_sheet(path):
 def find(*names):
     """নামগুলোর কোনোটির SVG ফাইল বা ফোল্ডার থাকলে তার পথ"""
     if sheets():                                   # নিজের এক-ফাইল চরিত্র থাকলে পুরোনো ফোল্ডারগুলো বাদ
-        return find_sheet(*names)
+        return find_sheet(*names) or find_animal(*names)
     for n in names:
         n = os.path.basename(str(n or "").strip().lower())
         folder = os.path.join(ROOT, n)

@@ -24,6 +24,51 @@
     return s;
   }
 
+  // ---------------- নড়াচড়া করা SVG প্রপ ----------------
+  async function liveProp(p) {
+    const { w, h, layers } = p.live, node = new PIXI.Container(), inner = new PIXI.Container(), moving = [];
+    node.addChild(inner);
+    for (const L of layers) {
+      const img = new Image();
+      img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(L.svg);
+      await img.decode();
+      const s = new PIXI.Sprite(PIXI.Texture.from(img));
+      s.width = w; s.height = h;
+      const base = { x: s.scale.x, y: s.scale.y };
+      s.pivot.set(L.px / base.x, L.py / base.y);          // জোড়ার বিন্দু ঘিরে ঘোরা/বড় হওয়া
+      s.position.set(L.px - w / 2, L.py - h);
+      s.tint = S.tint;
+      inner.addChild(s);
+      moving.push({ s, L, base, y: L.py - h });
+    }
+    return { node, inner, moving, h };
+  }
+
+  function animateProp(p, t) {
+    const grown = (delay, dur) => ease(clamp((t - delay) / dur, 0, 1));
+    for (const { s, L, base, y } of p.moving) {
+      let k = 1, rot = 0, dy = 0, alpha = 1;
+      const speed = L.speed ?? 1.8, wave = Math.sin(t * speed + (L.phase ?? 0));
+      for (const a of L.anim) {
+        if (a === "sway") rot += (L.amp ?? 3) * Math.PI / 180 * wave;
+        if (a === "bob") dy += (L.amp ?? 8) * wave;
+        if (a === "pulse") k *= 1 + (L.amp ?? .04) * wave;
+        if (a === "spin") rot += t * speed;
+        if (a === "grow") k *= Math.max(.001, grown(L.delay ?? 0, L.dur ?? 2));
+        if (a === "blink") alpha = .55 + .45 * wave;
+        if (a === "fall") {
+          const q = (t * speed * .25 + (L.phase ?? 0)) % 1;
+          dy += q * (L.amp ?? 250); rot += Math.sin(q * 12) * .5; alpha = q > .85 ? (1 - q) / .15 : 1;
+        }
+      }
+      s.scale.set(base.x * k, base.y * k);
+      s.rotation = rot; s.y = y + dy; s.alpha = alpha;
+    }
+    // গল্পে পুরো প্রপের জন্য বলা হলে: {"anim": "grow"} বা "sway"
+    p.inner.scale.set(p.anim.includes("grow") ? .25 + .75 * grown(0, 3) : 1);
+    p.inner.rotation = p.anim.includes("sway") ? .03 * Math.sin(t * 1.6) : 0;
+  }
+
   async function load(spec) {
     S = spec;
     try {
@@ -45,6 +90,12 @@
     world.addChild(layer);
 
     for (const p of S.props) {
+      if (p.live) {
+        const art = await liveProp(p);
+        layer.addChild(art.node);
+        props.push({ ...p, ...art });
+        continue;
+      }
       const tex = (await sheet(p.sheet))[p.frame];
       const node = sprite(tex, tex.width / 2, tex.height);
       node.tint = S.tint;
@@ -436,7 +487,7 @@ return { rig: R, root, nodes, mouth, lids };
       for (const n of have) N[n].visible = n === (N[name] ? name : have.find(x => x === "eyes_open" || x === "mouth_closed"));
     };
     pick("mouth_", say > .08 ? ["mouth_a", "mouth_o", "mouth_e"][say > .6 ? 0 : 1 + Math.floor(t * 8) % 2] : "mouth_closed");
-    pick("eyes_", blink ? "eyes_closed" : a.emotion === "angry" ? "eyes_angry" : a.emotion === "surprised" || a.emotion === "scared" ? "eyes_shock" : "eyes_open");
+    pick("eyes_", blink ? "eyes_closed" : a.emotion === "angry" ? "eyes_angry" : a.emotion === "surprised" || a.emotion === "scared" ? "eyes_shock" : a.emotion === "happy" || a.emotion === "funny" ? "eyes_happy" : "eyes_open");
   }
   function drawEffects(t, tx, ty, person) {
     shown = [];
@@ -537,6 +588,7 @@ return { rig: R, root, nodes, mouth, lids };
       p.node.scale.set(p.scale * person / p.h);
       p.node.position.set(tx + p.u * bw, gy - 4);
       p.node.zIndex = gy - 4;
+      if (p.moving) animateProp(p, t);
     }
 
     for (const a of actors) {

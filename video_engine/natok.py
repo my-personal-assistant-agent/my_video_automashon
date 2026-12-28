@@ -110,7 +110,7 @@ reorder, add or remove any word of it; you only add production metadata. Lines (
 Return JSON {"title_bn": string (only if the script has no title), "description": 2-3 Bangla sentences ending with a question, \
 "hashtags": [8 words, no #], "mood": one of %s, "narrator": "female" or "male",
  "characters": [{"name": exactly a speaker name used above, "id": short lowercase ascii, "look": English: age, clothes with colours, hair, glasses/beard, \
-"voice": "male"|"female"|"child"|"elder"}],
+"voice": "male"|"female"|"child"|"elder", outfit: null unless the script says the clothes, then top+bottom (top shirt|tshirt|panjabi, bottom pant|pajama|lungi|sari)}],
  "lines": [{"i": index, "emotion": one of %s, "intensity": 0.1-1.0, "pause_after": 0-1.2, "visual": short English place+action, \
 "time": optional, "camera": one of %s, "angle": "wide"|"medium"|"close", "emphasis": [1-2 exact words copied from that line], \
 "transition": one of %s}]}
@@ -124,7 +124,7 @@ def _annotate(lines, meta, fmt="cutout"):
         if fmt == "cutout":
             extra = ("\nThe video uses picture assets. Available assets (use names exactly, else null and the engine generates one): "
                      + json.dumps(assets.brief(), ensure_ascii=False)[:6000] + "\nAdd to each characters item \"asset\": name or null; add to each lines item \"background\": "
-                     "{\"asset\": name or null, \"prompt\": English description of the empty place} (change it whenever the place changes) and \"props\": [] (0-2 of {asset, prompt, u, scale}). "
+                     "{\"asset\": name or null, \"prompt\": English description of the empty place} (change it whenever the place changes) and \"props\": [] (0-2 of {asset, prompt, u, scale, anim: null or grow when the story shows it growing, sway in strong wind}). "
                      "Angles are only wide|medium|close.")
         res = _llm(ANNOT % (json.dumps(brief, ensure_ascii=False)[:14000], agent.MOODS,
                                              agent.EMOTIONS, agent.CAMERAS, agent.TRANSITIONS) + extra)
@@ -155,7 +155,7 @@ def build_plan(info):
             cid = re.sub(r"[^a-z0-9]", "", str(c.get("id", "")).lower())[:10] or f"c{len(chars) + 1}"
             while any(x["id"] == cid for x in chars):
                 cid += "x"
-            ch = {"id": cid, "name": str(c["name"]).strip(), "look": str(c.get("look", "")), "voice": c.get("voice"), "asset": c.get("asset")}
+            ch = {"id": cid, "name": str(c["name"]).strip(), "look": str(c.get("look", "")), "voice": c.get("voice"), "asset": c.get("asset"), "outfit": c.get("outfit")}
             chars.append(ch)
             by_name[ch["name"]] = ch
     for l in lines:                                      # মেটাডাটায় না থাকা বক্তা

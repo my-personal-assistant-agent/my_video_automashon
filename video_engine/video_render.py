@@ -7,6 +7,7 @@ import os, json, wave, random, subprocess
 from typing import TypedDict
 import numpy as np
 import sfx
+import brand
 from job import duration
 
 MAX_MB = 45
@@ -186,6 +187,7 @@ def mix_master(s):
     return {"video": part}
 
 def finalize(s):
+    brand.stamp(s["video"], s["job"])                     # ওপরে ডান কোণে লোগো
     shrink(s["video"])
     info = json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-show_streams", "-of", "json", s["video"]]))
     if {x["codec_type"] for x in info["streams"]} < {"video", "audio"}:

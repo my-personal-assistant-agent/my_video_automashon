@@ -37,7 +37,9 @@ def outline(s):
     names = [{k: a.get(k) for k in ("name", "kind", "look")} for a in assets.brief() if a["kind"] == "character"]
     import svg_puppet
     cast = svg_puppet.cast_brief()
-    only = ("THE ONLY ACTORS AVAILABLE (use no other people or animals; use each id and name exactly; write the story to fit them): "
+    only = ("THE ONLY ACTORS AVAILABLE (use no other people or animals; use each id and name exactly; write the story to fit them; "
+            "you may add \"outfit\" to a character, only if its outfits list is not empty: a name from that list, or \"top+bottom\" "
+            "with top shirt|tshirt|panjabi and bottom pant|pajama|lungi|sari, colour optional like panjabi:#2f8a62+lungi): "
             f"{json.dumps(cast, ensure_ascii=False)}\n" if cast else "")
     out = ask(only +
         "You are a Bangla natok (drama) writer for 30-45 second vertical videos. Invent ONE original story; never copy an existing "
