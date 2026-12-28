@@ -4,7 +4,8 @@ import os, subprocess
 import numpy as np
 from PIL import Image
 
-W0, H0 = 1080, 1920
+import frame
+W0, H0 = frame.size()
 FPS, SW, SH = 15, 160, 288
 KX, KY = W0 / SW, H0 / SH
 WIN = np.outer(np.hanning(SH), np.hanning(SW)).astype(np.float32)

@@ -8,6 +8,7 @@
 import os, re, io, json, hashlib, shutil
 import numpy as np, cv2
 from PIL import Image
+import frame
 from tools import hf_tools as store
 from tools import image_tools
 from llm import _llm
@@ -289,7 +290,7 @@ def make_character(ch, seed, folder):
 
 def make_background(prompt, seed, folder, kind_hint="street", time="day"):
     h = hashlib.md5(f"{prompt}{time}".encode()).hexdigest()[:10]
-    name = f"bg_{h}"
+    name = f"bg_{h}" + ("_wide" if frame.wide() else "")      # খাড়া আর চওড়া ছবি আলাদা জমে
     path = os.path.join(folder, name + ".jpg")
     remote = f"assets/generated/{name}.jpg"
     meta = {"kind": "background", "name": name, "place": kind_hint, "time": time, "ground_y": .84, "person_height": .38, "description": prompt[:120]}
@@ -303,7 +304,8 @@ def make_background(prompt, seed, folder, kind_hint="street", time="day"):
     if not os.path.exists(path):
         try:
             _gen_image(f"{prompt}, {time} time, empty scene with nobody in it, wide establishing view, a clear open ground area in the lower middle where people can stand, "
-                       "illustration style, rich detail, vertical composition, no text, no watermark", seed, path + ".png", (768, 1344))
+                       "illustration style, rich detail, " + ("wide horizontal composition" if frame.wide() else "vertical composition") +
+                       ", no text, no watermark", seed, path + ".png", (1344, 768) if frame.wide() else (768, 1344))
             Image.open(path + ".png").convert("RGB").save(path, "JPEG", quality=92); os.remove(path + ".png")
         except Exception as e:
             print("ব্যাকগ্রাউন্ড বানানো যায়নি, সাধারণ রং-ঢাল:", safe(e))
@@ -311,6 +313,8 @@ def make_background(prompt, seed, folder, kind_hint="street", time="day"):
             img = (1 - y) * np.array((235, 200, 160)) + y * np.array((215, 225, 235))     # BGR: আকাশ
             img = np.repeat(img, 768, 1)
             img[int(1344 * .72):] = (120, 150, 160)                                       # মাটি
+            if frame.wide():
+                img = cv2.resize(img.astype(np.uint8), (1344, 768))
             cv2.imwrite(path, img.astype(np.uint8))
             meta.update({"ground_y": .86, "person_height": .45})
         _upload(path, remote)
@@ -370,7 +374,12 @@ def prepare(plan, folder):
             if e is None and b.get("prompt") is None and sc.get("visual"):
                 b = {"prompt": sc["visual"]}
             if e is None:
-                e = make_background(b.get("prompt") or sc.get("visual") or "a street", seed + i, folder, "other", sc.get("time") or "day")
+                import scenery                                  # ডিফল্ট: SVG ইন্টারেক্টিভ পরিবেশ (SCENERY=image দিলে আগের ছবি)
+                text = b.get("prompt") or sc.get("visual") or "a street"
+                if scenery.enabled():
+                    size = tuple(round(v * 1.15) for v in frame.size())
+                    e = scenery.background(f"{text} {b.get('asset') or ''}", folder, *size, sc.get("time") or "day")
+                e = e or make_background(text, seed + i, folder, "other", sc.get("time") or "day")
             cut_["bgs"][key] = e
         sc["bg_key"] = key; prev_key = key
         keys = []

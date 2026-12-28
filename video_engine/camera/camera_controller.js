@@ -1,7 +1,7 @@
 /* shot preset + লক্ষ্য → ক্যামেরা {scale, tx, ty}। লক্ষ্য actor/বস্তু/world বিন্দু; ছবির বাইরে যায় না; বদল ০.৬ সেকেন্ডে মসৃণ */
 ((root) => {
   const V = root.V22 = root.V22 || {};
-  const W = 1080, H = 1920;
+  const { w: W, h: H } = root.FRAME || { w: 1080, h: 1920 };
   function one(preset, focus, ctx) {
     const scale = ctx.fit * preset.zoom, bw = ctx.tex.width * scale, bh = ctx.tex.height * scale;
     const u = .5 + (focus.u - .5) * preset.track;

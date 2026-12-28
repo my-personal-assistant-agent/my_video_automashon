@@ -1,5 +1,7 @@
 """ব্রাউজার থেকে মাপ (stage.probe) নিয়ে কড়া যাচাই; LLM ছাড়া। যেকোনো ব্যর্থতা মানে দৃশ্য ব্যর্থ।"""
 
+import frame
+
 KEYS = ("foot_contact", "foot_slide", "prop_interaction", "in_frame", "collision", "speaker_visible",
         "actions_done", "object_states", "path", "rig",
         "attach", "effects")
@@ -20,7 +22,8 @@ def expected_states(timeline):
         out[e["object"]] = {"open": "open", "close": "closed", "hold": "held", "place": "placed", "stow": "stowed"}.get(e["kind"], e.get("value"))
     return out
 
-def check(samples, timeline=None, width=1080):
+def check(samples, timeline=None, width=None):
+    width = width or frame.size()[0]
     res, issues = {k: "pass" for k in KEYS}, []
     def fail(key, text):
         res[key] = "fail"

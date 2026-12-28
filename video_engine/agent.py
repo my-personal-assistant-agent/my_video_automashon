@@ -89,7 +89,7 @@ def validate_toon(plan):
     plan["characters"] = chars
     ids = [c["id"] for c in chars]
     nat = bool(plan.get("natok"))                      # নাটক: দৃশ্য ছাঁটা চলবে না, সংখ্যাও ছোট হতে পারে
-    scenes = [s for s in plan["scenes"] if s.get("narration_bn")][:(90 if nat else 14)]
+    scenes = [s for s in plan["scenes"] if s.get("narration_bn")][:(90 if nat or strategy.long_target() else 14)]
     assert len(scenes) >= (2 if nat else 5), "খুব কম দৃশ্য"
     narrator_only = os.environ.get("VOICE_MODE", "narrator").lower() == "narrator"
     for s in scenes:

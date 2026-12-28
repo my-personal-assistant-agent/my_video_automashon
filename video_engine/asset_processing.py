@@ -14,7 +14,8 @@ import numpy as np, cv2
 from PIL import Image
 
 E = os.environ.get
-BG_W, BG_H = 1242, 2208                  # 1080x1920-এর ১.১৫ গুণ: ক্যামেরা সরার জায়গা
+import frame
+BG_W, BG_H = (round(v * 1.15) for v in frame.size())     # ফ্রেমের ১.১৫ গুণ: ক্যামেরা সরার জায়গা
 MAX_H = {"character": 1000, "prop": 700}
 SHEET_W = 4096
 _session = None
@@ -130,6 +131,11 @@ def crop_resize(s):
                 m = it["meta"]
                 it["ground_y"] = min(max((m.get("ground_y", .84) * nh - y) / BG_H, .45), .97)
                 it["person_height"] = m.get("person_height", .4) * nh / BG_H
+                if m.get("scenery") is not None:    # SVG পরিবেশ ঠিক এই মাপেই আঁকা: মাটির রেখা বদলায় না
+                    it["ground_y"], it["person_height"] = m["ground_y"], m["person_height"]
+                elif frame.wide():                    # চওড়া ফ্রেমে উচ্চতা কম: মাটি ও চরিত্রের মাপ নির্দিষ্ট
+                    it["ground_y"], it["person_height"] = min(max(it["ground_y"], .74), .84), .52
+                it["person_height"] *= frame.character_scale()
             else:
                 im = src.convert("RGBA")
                 box = im.getchannel("A").point(lambda v: 255 if v > 12 else 0).getbbox()
@@ -471,7 +477,7 @@ def export(s):
             out = os.path.splitext(it["path"])[0] + ".jpg"
             Image.open(it["path"]).convert("RGB").save(out, "JPEG", quality=90)
             man["bgs"][it["id"]] = {"image": out, "ground_y": it["ground_y"], "person_height": it["person_height"],
-                                    "time": it["meta"].get("time", "day")}
+                                    "time": it["meta"].get("time", "day"), "scenery": it["meta"].get("scenery") or []}
         elif it["kind"] == "prop":
             man["props"][it["id"]] = {"sheet": it["sheet_files"], "frame": f"prop__{it['id']}",
                                       "height_frac": it["meta"].get("height_frac", .4)}

@@ -107,3 +107,9 @@ assets/characters/rahim/back.svg
 assets/characters/goat/side.svg
 tts_check.py
 tools/piper_tts.py
+frame.py
+scenery.py
+assets/scenes/village_yard.svg
+assets/scenes/city_street.svg
+assets/scenes/room.svg
+assets/scenes/riverside.svg

@@ -20,24 +20,24 @@ def cloudflare(account, token, text, seed, path):
     with open(path, "wb") as f:
         f.write(base64.b64decode(r.json()["result"]["image"]))
 
-def huggingface(text, seed, path):
+def huggingface(text, seed, path, size=(768, 1344)):
     from huggingface_hub import InferenceClient
     img = InferenceClient(token=E("HF_TOKEN")).text_to_image(
-        text, model="black-forest-labs/FLUX.1-schnell", width=768, height=1344, seed=seed)
+        text, model="black-forest-labs/FLUX.1-schnell", width=size[0], height=size[1], seed=seed)
     img.save(path, "PNG")
 
-def gradient(seed, path):
+def gradient(seed, path, size=(1080, 1920)):
     """সব উৎস ফেল করলেও ভিডিও যেন আটকে না যায়"""
     rng = random.Random(seed)
     small = Image.new("RGB", (9, 16))
     small.putdata([tuple(rng.randint(10, 90) for _ in range(3)) for _ in range(144)])
-    small.resize((1080, 1920), Image.BICUBIC).filter(ImageFilter.GaussianBlur(40)).save(path, "PNG")
+    small.resize(size, Image.BICUBIC).filter(ImageFilter.GaussianBlur(40)).save(path, "PNG")
 
 def generate_image(text, seed, path, size=(1080, 1920)):
     sources = [(f"Cloudflare {i + 1}", lambda a=a, t=t: cloudflare(a, t, text, seed, path))
                for i, (a, t) in enumerate(numbered("CF_ACCOUNT_ID", "CF_API_TOKEN"))]
     if E("HF_TOKEN"):
-        sources.append(("Hugging Face", lambda: huggingface(text, seed, path)))
+        sources.append(("Hugging Face", lambda: huggingface(text, seed, path, (1344, 768) if size[0] > size[1] else (768, 1344))))
     for name, fn in sources:
         try:
             fn()
@@ -48,7 +48,7 @@ def generate_image(text, seed, path, size=(1080, 1920)):
             return name
         except Exception as e:
             print(f"ছবি: {name} ব্যর্থ ({type(e).__name__})")
-    gradient(seed, path)
+    gradient(seed, path, size)
     return "gradient"
 
 # ---------------- অনলাইন PNG ----------------

@@ -7,6 +7,7 @@
 ২) ভিডিও তৈরি (choose) — production-এ চলে: Thompson sampling। ভালো ফল দেওয়া ধরন বেশি আসে, কম পরীক্ষিত ধরনও
    মাঝে মাঝে সুযোগ পায়, আর সদ্য বানানো ধরন কিছুটা পিছিয়ে থাকে (একঘেয়েমি ঠেকাতে)।
 """
+import os
 import datetime, math, random
 
 MODES = ("story", "skit", "jokes_compilation", "explainer", "motivation", "poem", "info")
@@ -163,12 +164,19 @@ LENGTH_GUIDE = {"short": "6 scenes of 8-9 words each (about 20 seconds)",
                 "mid": "8 scenes of 10-11 words each (about 30 seconds)",
                 "long": "10 scenes of 11-13 words each (about 43 seconds)"}
 
+def target_seconds():
+    """নাটক/কার্টুন ভিডিওর লক্ষ্য দৈর্ঘ্য (VIDEO_SECONDS, ডিফল্ট ৪ মিনিট)"""
+    return min(max(int(os.environ.get("VIDEO_SECONDS") or 240), 20), 450)
+
+def long_target():
+    return target_seconds() > 60
+
 def guide(pick):
     """লেখক-এজেন্টের জন্য ছোট নির্দেশনা"""
     if not pick:
         return ""
     return (f"Creative strategy for today (learned from viral videos; owner notes override it): hook type {pick.get('hook_type')}, "
-            f"angle {pick.get('angle')}, length {LENGTH_GUIDE[pick['length']]}.")
+            f"angle {pick.get('angle')}" + ("." if long_target() else f", length {LENGTH_GUIDE[pick['length']]}."))
 
 def script_problem(lines):
     """রেন্ডারের আগে বিনা খরচে মান যাচাই। সমস্যা থাকলে ইংরেজি বিবরণ, নইলে খালি"""

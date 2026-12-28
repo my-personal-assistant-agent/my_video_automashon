@@ -14,7 +14,9 @@ import scene_planner
 
 E = os.environ.get
 BASE = os.path.dirname(os.path.abspath(__file__))
-W, H, FPS, ANIM_FPS = 1080, 1920, 30, 12
+import frame
+W, H = frame.size()
+FPS, ANIM_FPS = 30, 12
 PIXI_VERSION = "8.23.0"
 PIXI_URL = f"https://cdn.jsdelivr.net/npm/pixi.js@{PIXI_VERSION}/dist/pixi.min.js"
 ORIGIN = "http://stage.local/"
@@ -95,7 +97,8 @@ ANGLE_K = {"wide": .8, "medium": 1.0, "close": 1.25}
 MODULES = ("world/world_coordinates.js", "world/collision.js", "world/path_planner.js", "world/depth_sort.js",
            "interaction/object_state.js", "interaction/object_art.js", "animation/rig_adapter.js", "animation/character_controller.js",
            "camera/camera_controller.js", "timeline/timeline_runner.js", "animation/primitives.js", "animation/effects.js", "stage.js")
-PAGE = '<!doctype html><meta charset="utf-8"><body style="margin:0"><script src="/pixi.js"></script>' + "".join(f'<script src="/{m}"></script>' for m in MODULES)
+PAGE = (f'<!doctype html><meta charset="utf-8"><body style="margin:0"><script>window.FRAME={{w:{W},h:{H}}}</script>'
+        '<script src="/pixi.js"></script>') + "".join(f'<script src="/{m}"></script>' for m in MODULES)
 
 def add_timeline(plan, sc, spec, world):
     """action থাকলে (বা একই জায়গায় আগের বস্তু থাকলে) spec-এ timeline বসায়; কথা শুরুর আগের সময় = lead। ফল: যাচাইয়ের ভুল"""
@@ -169,7 +172,7 @@ def scene_spec(s, i):
             props.append(item)
     time_ = sc.get("time") or bg["time"]
     tint = 0xffffff if time_ == bg["time"] else {"dusk": 0xffdcc8, "night": 0x8ca0ff}.get(time_, 0xffffff)
-    return {"frames": max(int(round(total * FPS)), 2), "bg": bg["image"], "ground": bg["ground_y"], "person": bg["person_height"],
+    return {"frames": max(int(round(total * FPS)), 2), "bg": bg["image"], "scenery": bg.get("scenery") or [], "night": time_ == "night", "ground": bg["ground_y"], "person": bg["person_height"],
             "tint": tint, "angle": angle, "camera": sc.get("camera") or "zoom_in", "emotion": emo_raw, "actors": actors, "props": props,
             "env": env, "speech": len(env) / ANIM_FPS, "words": sc["narration_bn"].split(), "emphasis": sc.get("emphasis", []),
             "bubble": sc.get("bubble") if isinstance(sc.get("bubble"), dict) else None,
@@ -200,6 +203,7 @@ def _clip_path(s, spec):
     for m in MODULES:
         with open(os.path.join(BASE, m), "rb") as f:
             code += f.read()
+    code += f"{W}x{H}".encode()                         # রেশিও বদলালে পুরোনো ক্লিপ ব্যবহার হবে না
     sig = hashlib.md5(json.dumps(spec, sort_keys=True, ensure_ascii=False).encode() + code).hexdigest()[:12]
     return os.path.join(s["job"], f"shot_{sig}.mp4")
 
@@ -211,6 +215,8 @@ def _with_urls(spec, files):
         return ORIGIN + "f/" + key
     out = json.loads(json.dumps(spec))
     out["bg"] = url(spec["bg"])
+    for layer in out.get("scenery") or []:
+        layer["png"] = url(layer["png"])
     for item in out["actors"] + out["props"]:
         png, data = item["sheet"]
         item["sheet"] = [url(png), url(data)]

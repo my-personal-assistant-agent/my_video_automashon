@@ -11,6 +11,7 @@ import job as p
 from tools import audio_tools as voice
 import asset_processing, video_shuter, video_render
 import writer, scene_planner, provenance, memory
+import frame
 from explainer import writer as explainer_writer, render as explainer_render, animator
 from learning import skills
 from qa import render_checks, animation_checks
@@ -98,7 +99,7 @@ def decide(s):
             plan["music"] = {"choice": "synth"}
     else:
         plan = None
-        if writer.available():                             # নাট্যকার (Groq); ব্যর্থ হলে পরিচালক নিজে লেখে
+        if writer.available() or strategy.long_target():   # লম্বা গল্প শুধু নাট্যকার ভাগে ভাগে লিখতে পারে
             try:
                 plan = writer.write(s["titles"], s["extra"])
             except Exception as e:
@@ -135,7 +136,8 @@ def finish_render(s, plan, clips, auds):
     final = video_render.run(plan, clips, auds, p.JOB)                       # অডিও + ভিডিও → mp4
     qa = render_checks.report(final, [video_render.clip_info(c).get("qa") for c in clips],
                               sum(duration(c) for c in clips),
-                              os.path.join(p.JOB, "qa_report.json"))
+                              os.path.join(p.JOB, "qa_report.json"),
+                              size=(1080, 1920) if plan.get("format") == "explainer" else frame.size())
     if qa["status"] != "pass":
         raise RuntimeError(f"ভিডিও QA ব্যর্থ: {qa['issues'][:4]}")
     cut = plan.get("cutout") or {}
@@ -338,7 +340,7 @@ def run_new():
     """আগের অসমাপ্ত থ্রেড থাকলে সেখান থেকে, নইলে নতুন; একই থ্রেডে ৩ বারের বেশি ঢুকবে না"""
     from langgraph.checkpoint.sqlite import SqliteSaver
     info = json.load(open(THREAD)) if os.path.exists(THREAD) else None
-    if info and info.get("v") != 30:            # পুরোনো রেন্ডার ব্যবস্থার অসমাপ্ত কাজ চলবে না
+    if info and info.get("v") != 31:            # পুরোনো রেন্ডার ব্যবস্থার অসমাপ্ত কাজ চলবে না
         for f in (CHECKPOINT, THREAD):
             if os.path.exists(f):
                 os.remove(f)
@@ -352,7 +354,7 @@ def run_new():
         shutil.rmtree(p.JOB, ignore_errors=True)
         info = None
     resume = info is not None
-    info = info or {"id": uuid.uuid4().hex, "tries": 0, "v": 30}
+    info = info or {"id": uuid.uuid4().hex, "tries": 0, "v": 31}
     info["tries"] += 1
     with open(THREAD, "w") as f:
         json.dump(info, f)

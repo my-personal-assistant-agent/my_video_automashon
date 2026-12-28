@@ -1,12 +1,13 @@
 /* PixiJS (v8) মঞ্চ: load(spec) একবার, তারপর frame(k) প্রতি ফ্রেমে JPEG (data URL) ফেরত দেয়। সব নড়াচড়া k থেকে হিসাব, তাই ফল প্রতিবার এক। */
 (() => {
-  const W = 1080, H = 1920, FPS = 30, ANIM = 12;
+  const { w: W, h: H } = window.FRAME || { w: 1080, h: 1920 }, FPS = 30, ANIM = 12, WIDE = W > H;
   const ANGLE_K = { wide: .8, medium: 1, close: 1.25 }, COUNT_K = { 1: 1, 2: .9, 3: .78 };
   const GROUND = { wide: .78, medium: .82, close: .9 }, PUSH = { wide: 0, medium: .12, close: .3 };
   const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
   const ease = x => .5 - .5 * Math.cos(Math.PI * clamp(x, 0, 1));
   let app, S, world, bg, actors = [], props = [], fx, fxItems = [], caption, bubble, veil, TL = null, objects = [], performanceTime = 0, camNow = [0, 0, 0];
   let FX = null, shown = [], grabs = [];
+  let scenery = [], front = null, lamps = null;
 
   const rand = seed => () => (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296;
 
@@ -85,9 +86,23 @@
     bg = new PIXI.Sprite(await PIXI.Assets.load(S.bg));
     bg.tint = S.tint;
     world.addChild(bg);
+    lamps = new PIXI.Container();                        // রাতের আলো: ব্যাকগ্রাউন্ডের রং-বদল এতে পড়ে না
+    world.addChild(lamps);
     const layer = new PIXI.Container();
     layer.sortableChildren = true;
     world.addChild(layer);
+    front = new PIXI.Container();                        // পরিবেশের যে অংশ চরিত্রের সামনে
+    world.addChild(front);
+    scenery = [];
+    for (const L of S.scenery || []) {
+      const s = new PIXI.Sprite(await PIXI.Assets.load(L.png));
+      s.pivot.set(L.px - L.x, L.py - L.y);
+      s.position.set(L.px, L.py);
+      if (L.front) s.tint = S.tint;                      // bg-র সন্তান রং এমনিতেই পায়
+      (L.front ? front : L.when === "night" ? lamps : bg).addChild(s);
+      s.visible = !L.when || (L.when === "night") === !!S.night;
+      scenery.push({ s, L, near: 0 });
+    }
 
     for (const p of S.props) {
       if (p.live) {
@@ -206,8 +221,8 @@ return { rig: R, root, nodes, mouth, lids };
   }
 
   function makeCaption() {
-    const box = new PIXI.Container(), style = { fontFamily: "bn, sans-serif", fontSize: 64, padding: 12 };
-    const space = 18, max = 860, line = 108;
+    const box = new PIXI.Container(), style = { fontFamily: "bn, sans-serif", fontSize: WIDE ? 52 : 64, padding: 12 };
+    const space = 18, max = WIDE ? 1500 : 860, line = WIDE ? 76 : 108;
     const rows = [[]];
     let used = 0;
     for (const w of S.words) {
@@ -218,7 +233,7 @@ return { rig: R, root, nodes, mouth, lids };
       rows[rows.length - 1].push(t);
     }
     const widths = rows.map(r => r.reduce((n, t) => n + t.width, 0) + space * (r.length - 1));
-    const bw = Math.max(...widths) + 90, bh = rows.length * line + 40, top = 1760 - bh;
+    const bw = Math.max(...widths) + 90, bh = rows.length * line + 40, top = (WIDE ? H - 28 : H - 160) - bh;              // চওড়া ফ্রেমে একদম নিচে, পা ঢাকে না
     box.addChild(new PIXI.Graphics().roundRect((W - bw) / 2, top, bw, bh, 36).fill({ color: 0x0a0a14, alpha: .75 }));
     rows.forEach((row, i) => {
       let x = (W - widths[i]) / 2;
@@ -533,7 +548,7 @@ return { rig: R, root, nodes, mouth, lids };
     frame(k);
     const t = k / FPS;
     const objs = TL ? Object.fromEntries(objects.map(o => { const q = TL.object(o, t); return [o.id, { state: q.state, open: q.open, holder: q.holder }]; })) : {};
-    return { t, k, effects: shown, attach: grabs.map(g => ({ who: g.who, error: g.error })), objects: objs, path_failed: TL ? TL.failed : [], actors: actors.map(a => {
+    return { t, k, scenery: scenery.map(e => ({ x: e.s.x, y: e.s.y, rotation: e.s.rotation, near: e.near, react: e.L.react })), effects: shown, attach: grabs.map(g => ({ who: g.who, error: g.error })), objects: objs, path_failed: TL ? TL.failed : [], actors: actors.map(a => {
       const st = a.state, sc = a.screen;
       if (!st) return { id: a.id, x: a.root.x, y: a.root.y, visible: true };
       let hand_err = null;
@@ -555,6 +570,56 @@ return { rig: R, root, nodes, mouth, lids };
                foot_gap: (a.root.y - sc.base_y) / sc.h, walk: st.walk, sit: st.sit, hand_err,
                blocked: st.walk > .5 && V22.collision.blocked(st.u, st.v, TL.obstacles) };
     }) };
+  }
+
+  // ---------------- ইন্টারেক্টিভ পরিবেশ: সব শুধু t থেকে ----------------
+  function animateScenery(t) {
+    if (!scenery.length) return;
+    for (const box of [front, lamps]) { box.position.copyFrom(bg.position); box.scale.copyFrom(bg.scale); }
+    const tw = bg.texture.width;
+    const places = actors.map(a => ({ u: (a.root.x - bg.x) / bg.width, walk: a.state ? a.state.walk : 0, id: a.id }));
+    for (const e of scenery) {
+      const L = e.L, s = e.s, speed = L.speed ?? 1.6, phase = L.phase ?? 0, wave = Math.sin(t * speed + phase);
+      let x = L.px, y = L.py, rot = 0, sx = 1, sy = 1, alpha = 1;
+      for (const a of L.anim) {
+        if (a === "sway") rot += (L.amp ?? 3) * Math.PI / 180 * wave;
+        if (a === "bob") y += (L.amp ?? 8) * wave;
+        if (a === "pulse") { sx *= 1 + (L.amp ?? .04) * wave; sy *= 1 + (L.amp ?? .04) * wave; }
+        if (a === "spin") rot += t * speed;
+        if (a === "blink") alpha *= .7 + .3 * wave;
+        if (a === "drift") x += (L.amp ?? 60) * Math.sin(t * speed + phase);
+        if (a === "fall") { const q = (t * speed * .25 + phase) % 1; y += q * (L.amp ?? 250); alpha *= q > .85 ? (1 - q) / .15 : 1; }
+      }
+      if (L.parallax) x += (W / 2 - (bg.x + bg.width / 2)) * L.parallax / bg.scale.x;
+      let near = 0, side = 1;
+      const r = L.radius ?? .16, u = L.px / tw;
+      for (const p of places) {
+        const k = clamp(1 - Math.abs(p.u - u) / r, 0, 1) * (p.walk > .2 ? 1 : .45);
+        if (k > near) { near = k; side = p.u <= u ? 1 : -1; }
+      }
+      e.near = near;
+      for (const a of L.react) {
+        if (a === "shake") rot += near * .09 * Math.sin(t * 17 + phase);
+        if (a === "bend") rot += near * .55 * side;
+        if (a === "hop") y -= near * 45 * Math.abs(Math.sin(t * 9));
+        if (a === "ripple") { sx *= 1 + near * .12 * Math.sin(t * 11); sy *= 1 - near * .1 * Math.sin(t * 11); }
+        if (a === "glow") alpha *= .6 + .4 * near;
+        if (a === "flee") {                              // প্রথম যে মুহূর্তে কেউ কাছে আসে, তখন থেকে উড়ে যায়
+          let at = null;
+          for (let q = 0; q <= t && at === null; q += .1)
+            for (const p of actors) {
+              const st = TL && TL.actor(p.id, q), pu = st ? st.u : p.x;
+              if (Math.abs(pu - u) < r) { at = q; side = pu <= u ? 1 : -1; break; }
+            }
+          if (at !== null) {
+            const d = t - at;
+            x += side * d * d * 420 + side * d * 120; y -= d * 330 + Math.abs(Math.sin(d * 16)) * 40;
+            sx *= side; e.near = 1;
+          }
+        }
+      }
+      s.position.set(x, y); s.rotation = rot; s.scale.set(sx, sy); s.alpha = alpha;
+    }
   }
 
   function frame(k) {
@@ -674,6 +739,7 @@ return { rig: R, root, nodes, mouth, lids };
       }
     }
 
+    animateScenery(t);
     updateBubble();
     moveEffect(t);
     caption.alpha = clamp((t - (S.lead || 0) - .1) / .2, 0, 1);

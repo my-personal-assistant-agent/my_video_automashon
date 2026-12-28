@@ -5,6 +5,16 @@ from tools.net import safe, check, graph
 
 E = os.environ.get
 IDS = {}
+SHORT_MAX, FB_REEL_MAX, IG_MAX, TT_MAX = 180, 90, 900, 600      # প্ল্যাটফর্মের API সীমা (সেকেন্ড)
+
+def seconds(path):
+    from job import duration
+    return duration(path)
+
+def is_long(length):
+    """৬ মিনিটের (LONG_VIDEO_AFTER) বেশি = লং ভিডিও"""
+    return length > float(E("LONG_VIDEO_AFTER") or 360)
+
 TT_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".tiktok_refresh")
 
 def youtube(path, title, caption, tags):
@@ -27,7 +37,20 @@ def youtube(path, title, caption, tags):
     while res is None:
         _, res = req.next_chunk(num_retries=3)
     IDS["YouTube"] = res["id"]
-    return f"https://youtube.com/shorts/{res['id']}"
+    # AI টিক: videos.list এই ঘর ফেরত দেয় না, তাই শুধু লেখার উত্তরেই যাচাই করা যায়
+    ticked = (res.get("status") or {}).get("containsSyntheticMedia") is True
+    if not ticked:
+        try:
+            st = res.get("status") or {}
+            fix = yt.videos().update(part="status", body={"id": res["id"], "status": {
+                "privacyStatus": st.get("privacyStatus") or E("YOUTUBE_PRIVACY") or "public",
+                "selfDeclaredMadeForKids": False, "containsSyntheticMedia": True}}).execute()
+            ticked = (fix.get("status") or {}).get("containsSyntheticMedia") is True
+        except Exception as e:
+            print("AI টিক দ্বিতীয়বার বসানো যায়নি:", safe(e))
+    short = seconds(path) <= SHORT_MAX                    # ৩ মিনিটের বেশি হলে YouTube সেটাকে Shorts ধরে না
+    link = f"https://youtube.com/shorts/{res['id']}" if short else f"https://youtube.com/watch?v={res['id']}"
+    return f"{link} ({'AI টিক বসেছে' if ticked else 'AI টিক নিশ্চিত হয়নি, Studio-তে দেখুন'})"
 
 def rupload(url, path, token):
     with open(path, "rb") as f:
@@ -37,6 +60,13 @@ def rupload(url, path, token):
 
 def facebook(path, title, caption, tags):
     url, token = f"{graph()}/{E('FB_PAGE_ID')}/video_reels", E("FB_PAGE_TOKEN")
+    if seconds(path) > FB_REEL_MAX:                       # Reels API ৯০ সেকেন্ডের বেশি নেয় না: পেজের সাধারণ ভিডিও
+        video_url = f"{graph()}/{E('FB_PAGE_ID')}/videos".replace("graph.facebook.com", "graph-video.facebook.com")
+        with open(path, "rb") as f:
+            v = check(requests.post(video_url, data={"title": title, "description": caption, "access_token": token},
+                                    files={"source": f}, timeout=1800))
+        IDS["Facebook"] = v["id"]
+        return f"পেজের ভিডিও হিসেবে পাঠানো হয়েছে (video id {v['id']}; AI লেবেল অ্যাপে দেখে নিন)"
     s = check(requests.post(url, data={"upload_phase": "start", "access_token": token}, timeout=60))
     rupload(s["upload_url"], path, token)
     data = {"upload_phase": "finish", "video_id": s["video_id"], "video_state": "PUBLISHED",
@@ -54,6 +84,8 @@ def facebook(path, title, caption, tags):
 
 def instagram(path, title, caption, tags):
     ig, token = E("IG_USER_ID"), E("FB_PAGE_TOKEN")
+    if seconds(path) > IG_MAX:
+        raise RuntimeError("১৫ মিনিটের বেশি: Instagram API নেয় না")
     c = check(requests.post(f"{graph()}/{ig}/media", data={
         "media_type": "REELS", "upload_type": "resumable",
         "caption": f"{title}\n\n{caption}"[:2200], "is_ai_generated": "true",
@@ -98,6 +130,8 @@ def tiktok_token():
     return tok["access_token"]
 
 def tiktok(path, title, caption, tags):
+    if seconds(path) > TT_MAX:
+        raise RuntimeError("১০ মিনিটের বেশি: TikTok API নেয় না")
     access = tiktok_token()
     size = os.path.getsize(path)
     if size > 64_000_000:
@@ -122,9 +156,10 @@ PLATFORMS = [
 
 OPTIONAL = {"TikTok"}   # এটা ফেল করলেও কাজ সম্পূর্ণ ধরা হবে
 
-def make_caption(data):
+def make_caption(data, length=0):
     tags = []
-    for t in data.get("hashtags", []) + ["Shorts", "Reels", "বাংলাকার্টুন"]:
+    kind = [] if is_long(length) else ["Reels"] + (["Shorts"] if length <= SHORT_MAX else [])
+    for t in data.get("hashtags", []) + kind + ["বাংলাকার্টুন"]:
         t = "".join(str(t).replace("#", "").split())
         if t and t not in tags:
             tags.append(t)
@@ -134,7 +169,7 @@ def make_caption(data):
     return f"{data.get('description', '')}{note}{extra}\n\n" + " ".join("#" + t for t in tags), tags
 
 def publish_all(path, data, status, save):
-    caption, tags = make_caption(data)
+    caption, tags = make_caption(data, seconds(path))
     complete, report = True, []
     for name, fn, keys in PLATFORMS:
         if not all(E(k) for k in keys):

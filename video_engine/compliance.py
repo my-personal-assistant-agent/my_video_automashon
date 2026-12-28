@@ -34,14 +34,7 @@ def youtube(vid, wait=True):
         problems.append("কপিরাইট দাবির সংকেত: লাইসেন্সপ্রাপ্ত কনটেন্ট হিসেবে চিহ্নিত, মিউজিক দেখুন")
     if it.get("contentDetails", {}).get("regionRestriction"):
         problems.append("কিছু দেশে সীমাবদ্ধ")
-    if st.get("containsSyntheticMedia") is not True:      # নিজে ঠিক করার চেষ্টা
-        try:
-            yt.videos().update(part="status", body={"id": vid, "status": {
-                "privacyStatus": st.get("privacyStatus", "public"), "selfDeclaredMadeForKids": False,
-                "containsSyntheticMedia": True}}).execute()
-            problems.append("AI-লেবেল বসেনি, এখন বসিয়ে দেওয়া হলো")
-        except Exception as e:
-            problems.append("AI-লেবেল বসেনি, ঠিকও করা গেল না: " + safe(e))
+    # AI টিক এখানে দেখা হয় না: videos.list ঘরটা কখনো ফেরত দেয় না (আপলোডের উত্তরেই যাচাই হয়)
     return problems
 
 def instagram(mid, wait=True):

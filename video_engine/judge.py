@@ -10,8 +10,9 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 RUBRIC = {"hook": 15, "story_twist": 15, "visual_quality": 15, "voice_emotion": 10, "captions": 10,
           "audio_mix": 10, "distinctiveness": 10, "reference_fit": 10, "platform_fit": 5}   # যোগফল ১০০
 
-DEFAULT_PLATFORM = """Vertical 9:16, 1080x1920. Hook inside the first 2 seconds. Captions inside the safe area (clear of the
-bottom 20% where app buttons sit and the top 10%). 15-45 seconds is the sweet spot. Voice clearly audible, music never
+import frame
+DEFAULT_PLATFORM = ("Horizontal 16:9, 1920x1080." if frame.wide() else "Vertical 9:16, 1080x1920.") + """ Hook inside the first 2 seconds. Captions inside the safe area (clear of the
+bottom 20% where app buttons sit and the top 10%). """ + f"The intended length is about {int(os.environ.get('VIDEO_SECONDS') or 240)} seconds; do not fail a video for being that long." + """ Voice clearly audible, music never
 louder than voice, no clipping. Must not infringe copyright, show violence or hateful content, or mislead viewers.
 AI-generated content must be disclosed. Strong loopable or twist ending; invite comments."""
 
@@ -37,8 +38,8 @@ def hard_checks(video):
     v = next((s for s in j["streams"] if s["codec_type"] == "video"), None)
     a = next((s for s in j["streams"] if s["codec_type"] == "audio"), None)
     dur = float(j["format"]["duration"])
-    if not v or (int(v["width"]), int(v["height"])) != (1080, 1920):
-        fails.append({"stage": "render", "scene": None, "problem": "রেজোলিউশন 1080x1920 নয়", "fix": "9:16 রেন্ডার"})
+    if not v or (int(v["width"]), int(v["height"])) not in (frame.size(), (1080, 1920)):
+        fails.append({"stage": "render", "scene": None, "problem": "রেজোলিউশন ঠিক নেই", "fix": "সঠিক রেশিওতে রেন্ডার"})
     if not a:
         fails.append({"stage": "voice", "scene": None, "problem": "শব্দ নেই", "fix": "কণ্ঠ যোগ"})
     if not 12 <= dur <= 60:

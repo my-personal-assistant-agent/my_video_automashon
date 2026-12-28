@@ -70,3 +70,9 @@ learning_pipeline/      আলাদা learning producer: retention + versioned
 - নতুন রেসিপি: `python recipe_lab.py "কাজের বর্ণনা"` → `recipes/pending/` → দেখে `python recipe_lab.py --approve <নাম>`।
 - যে কাজের রেসিপি নেই তার তালিকা: `animation/missing.json`।
 - রেন্ডার পরীক্ষা (LLM ছাড়া): `python -m tests.demo_scene /tmp/demo`
+
+## SVG ইন্টারেক্টিভ পরিবেশ ও লম্বা ভিডিও
+- পরিবেশ: HF `assets/scenes/*.svg` (আগে), তারপর `video_engine/assets/scenes/`। গঠন `scenery.py`-র শুরুতে লেখা।
+- মিল না থাকলে LLM নতুন পরিবেশ এঁকে `assets/pending/scenes/`-এ রাখে। দেখে `assets/scenes/`-এ সরালে (বা বদলে নতুন নামে রাখলে) তবেই ব্যবহার হয়।
+- ফাইলের `data-tags`-এ ইংরেজি শব্দ দিন; দৃশ্যের বর্ণনার সাথে সেটাই মেলানো হয়।
+- `VIDEO_SECONDS=240`, `LONG_VIDEO_AFTER=360`, `VIDEO_RATIO=9:16`, `SCENERY=svg` (`image` দিলে আগের ছবি)।

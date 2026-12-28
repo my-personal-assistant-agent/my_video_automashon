@@ -20,9 +20,9 @@ def stamp(video, folder):
     if not mark:
         print("সতর্কতা: logo/logo.png পাওয়া যায়নি, লোগো ছাড়া ভিডিও")
         return
-    info = subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width",
+    info = subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
                                     "-of", "csv=p=0", video], text=True)
-    width = int(info.strip().split(",")[0])
+    width = min(int(x) for x in info.strip().split(",")[:2])      # ছোট বাহু ধরে লোগোর মাপ
     size, gap = int(width * float(E("LOGO_SCALE") or .15)) // 2 * 2, int(width * .03)
     out = video + ".logo.mp4"
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", video, "-i", mark, "-filter_complex",

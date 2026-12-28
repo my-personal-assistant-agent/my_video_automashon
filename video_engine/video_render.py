@@ -131,8 +131,9 @@ def shrink(path):
     if os.path.getsize(path) <= MAX_MB * 1_000_000:
         return
     tmp = path + ".small.mp4"
+    rate = min(5_000_000, int(MAX_MB * 8_000_000 * .92 / duration(path)) - 192_000)    # লম্বা ভিডিওতেও সীমার ভেতরে
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", path, "-c:v", "libx264", "-preset", "medium",
-                    "-crf", "24", "-maxrate", "5M", "-bufsize", "10M", "-pix_fmt", "yuv420p", "-c:a", "copy",
+                    "-crf", "24", "-maxrate", str(rate), "-bufsize", str(rate * 2), "-pix_fmt", "yuv420p", "-c:a", "copy",
                     "-movflags", "+faststart", tmp], check=True)
     os.replace(tmp, path)
 
