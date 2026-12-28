@@ -209,3 +209,35 @@ class GroqRoutingTests(unittest.TestCase):
         def broken(*a):
             raise RuntimeError("HTTP 429")
         self.assertEqual(self.run_llm({"GROQ_API_KEY": "gsk_x"}, groq=broken), "gemini")
+
+class CastAndVoiceTests(unittest.TestCase):
+    def test_only_own_svg_cast_is_used(self):
+        import svg_puppet as sp
+        people = sp.cast([{"id": "rafi", "voice": "child"}, {"id": "shopkeeper", "voice": "male"}])
+        self.assertTrue({p["asset"] for p in people} <= set(sp.sheets()))
+        self.assertEqual(people[0]["asset"], "rafi")
+        for path in sp.sheets().values():
+            views = sp.split_sheet(path)
+            self.assertEqual(set(views), {"main", "side", "back"})
+            self.assertIn("mouth_a", views["main"][1])
+
+    def test_piper_takes_over_when_cloud_voices_fail(self):
+        import tempfile
+        from tools import audio_tools as a
+        def down(*args):
+            raise RuntimeError("NoAudioReceived")
+        def local(scene, plan, path):
+            open(path, "wb").close()
+        plan = {"narrator": "female", "scenes": [{"narration_bn": "এক"}]}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"GEMINI_API_KEY": "k"}, clear=True), \
+                mock.patch.dict(a.ENGINES, {"gemini": down, "edge": down, "piper": local}), \
+                mock.patch.object(a, "polish", lambda p: None), mock.patch.object(a, "tighten", lambda p: p):
+            paths, engine = a.synth_all(plan, tmp)
+        self.assertEqual((engine, len(paths)), ("piper", 1))
+        self.assertIn("CC BY-SA", plan["description"])
+
+    def test_speaker_choice_by_pitch(self):
+        from tools import piper_tts
+        hz = {0: 110, 1: 130, 2: 150, 3: 210, 4: 230, 5: 250, 6: 0}
+        self.assertEqual(piper_tts.pick(hz, "male"), 1)
+        self.assertEqual(piper_tts.pick(hz, "female"), 4)

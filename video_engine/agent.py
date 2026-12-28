@@ -154,6 +154,9 @@ def make_plan(titles, report, extra=None):
     explore = random.random() < 0.3      # ৩০% সময় ইচ্ছে করে নতুন কিছু পরীক্ষা
     advice = {k: report.get(k) for k in ("suggestions", "preferred_moods", "topic_ideas")}
     advice.update(extra or {})
+    import svg_puppet
+    if svg_puppet.cast_brief():                       # শুধু নিজের SVG চরিত্র
+        advice["only_available_actors_use_no_others"] = svg_puppet.cast_brief()
     mode = ("EXPERIMENT DAY: do not just follow the playbook. Deliberately try something new (a different hook "
             "type, structure, emotion arc or angle) that a viewer would still enjoy." if explore else
             "Follow what is proven, but add one fresh twist of your own.")

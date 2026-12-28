@@ -338,7 +338,7 @@ def run_new():
     """আগের অসমাপ্ত থ্রেড থাকলে সেখান থেকে, নইলে নতুন; একই থ্রেডে ৩ বারের বেশি ঢুকবে না"""
     from langgraph.checkpoint.sqlite import SqliteSaver
     info = json.load(open(THREAD)) if os.path.exists(THREAD) else None
-    if info and info.get("v") != 29:            # পুরোনো রেন্ডার ব্যবস্থার অসমাপ্ত কাজ চলবে না
+    if info and info.get("v") != 30:            # পুরোনো রেন্ডার ব্যবস্থার অসমাপ্ত কাজ চলবে না
         for f in (CHECKPOINT, THREAD):
             if os.path.exists(f):
                 os.remove(f)
@@ -352,7 +352,7 @@ def run_new():
         shutil.rmtree(p.JOB, ignore_errors=True)
         info = None
     resume = info is not None
-    info = info or {"id": uuid.uuid4().hex, "tries": 0, "v": 29}
+    info = info or {"id": uuid.uuid4().hex, "tries": 0, "v": 30}
     info["tries"] += 1
     with open(THREAD, "w") as f:
         json.dump(info, f)

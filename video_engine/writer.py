@@ -35,7 +35,11 @@ class S(TypedDict, total=False):
 def outline(s):
     today = datetime.date.today()
     names = [{k: a.get(k) for k in ("name", "kind", "look")} for a in assets.brief() if a["kind"] == "character"]
-    out = ask(
+    import svg_puppet
+    cast = svg_puppet.cast_brief()
+    only = ("THE ONLY ACTORS AVAILABLE (use no other people or animals; use each id and name exactly; write the story to fit them): "
+            f"{json.dumps(cast, ensure_ascii=False)}\n" if cast else "")
+    out = ask(only +
         "You are a Bangla natok (drama) writer for 30-45 second vertical videos. Invent ONE original story; never copy an existing "
         "script, song or poem. Use the analysis of our audience. Return JSON: {title (Bangla, curiosity), topic, "
         "story (5 sentences: hook in first 2 seconds, conflict, escalation, twist, payoff), mood (one of " + ", ".join(agent.MOODS) + "), "

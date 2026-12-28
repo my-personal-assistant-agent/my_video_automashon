@@ -339,6 +339,8 @@ def prepare(plan, folder):
     seed = int(hashlib.md5(plan.get("title", "").encode()).hexdigest()[:6], 16) % 10 ** 6
     cat = catalog(folder)
     cut_ = plan.get("cutout") or {"chars": {}, "bgs": {}, "props": {}}
+    import svg_puppet
+    svg_puppet.cast(plan["characters"])                          # নিজের SVG থাকলে প্রত্যেকে সেখান থেকেই
     for ch in plan["characters"]:
         cid = ch["id"]
         if cid in cut_["chars"] and os.path.exists(cut_["chars"][cid]["path"]):

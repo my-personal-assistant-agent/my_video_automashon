@@ -10,7 +10,7 @@ def main():
           "| TTS_ENGINE:", os.environ.get("TTS_ENGINE") or "(auto)")
     good = 0
     with tempfile.TemporaryDirectory() as tmp:
-        for name, fn in (("gemini", a._gemini), ("edge", a._edge)):
+        for name, fn in a.ENGINES.items():
             if name == "gemini" and not keys:
                 print("gemini: বাদ (key নেই)")
                 continue

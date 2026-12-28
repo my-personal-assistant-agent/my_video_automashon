@@ -14,6 +14,6 @@ jobs:
           which ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
           printf '%s\n' "$APP_ENV" | tr -d '\r' > video_engine/.env
           cd video_engine
-          python3 -m pip install -q requests langchain-core pillow numpy --upgrade edge-tts
+          python3 -m pip install -q requests langchain-core pillow numpy piper-tts --upgrade edge-tts
           set -a; . ./.env; set +a
           python3 tts_check.py

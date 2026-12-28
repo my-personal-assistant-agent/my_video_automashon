@@ -2,7 +2,9 @@
 import os, re, json, hashlib, asyncio, subprocess
 from langchain_core.tools import tool
 from llm import _llm_raw
+import time
 from tools.net import numbered, safe
+from tools import piper_tts
 
 E = os.environ.get
 # আবেগ: (Gemini-র জন্য বর্ণনা, গতি %, পিচ Hz, ভলিউম %)  [তীব্রতা ১.০-তে পুরো মান]
@@ -96,6 +98,18 @@ def _edge(scene, plan, path):
         except Exception:
             if attempt == 2:
                 raise
+            time.sleep(5 * (attempt + 1))          # সঙ্গে সঙ্গে আবার ডাকলে প্রায়ই একই ফল
+
+def _piper(scene, plan, path):
+    piper_tts.synth(clean(scene.get("speech_bn") or scene["narration_bn"]), who(scene, plan), path)
+
+ENGINES = {"gemini": _gemini, "edge": _edge, "piper": _piper}
+
+def engine_order():
+    """TTS_ENGINE=piper|edge দিলে সেখান থেকে শুরু; পরেরগুলো ব্যাকআপ"""
+    order = (["gemini"] if numbered("GEMINI_API_KEY") else []) + ["edge", "piper"]
+    first = E("TTS_ENGINE")
+    return order[order.index(first):] if first in order else order
 
 def key(*parts):
     return hashlib.md5("|".join(map(str, parts)).encode()).hexdigest()[:10]
@@ -116,10 +130,10 @@ def _audio_llm(text, path, voice="female", emotion="neutral", intensity=0.5, eng
     voice = voice if voice in GEMINI_VOICES else "male"
     scene = {"speech_bn": text, "narration_bn": text, "emotion": emotion, "intensity": intensity}
     plan = {"narrator": voice}
-    engines = [engine] if engine else (["gemini"] if numbered("GEMINI_API_KEY") and E("TTS_ENGINE") != "edge" else []) + ["edge"]
+    engines = [engine] if engine else engine_order()
     for n, name in enumerate(engines):
         try:
-            (_gemini if name == "gemini" else _edge)(scene, plan, path)
+            ENGINES[name](scene, plan, path)
             polish(path)
             return name
         except Exception as e:
@@ -200,7 +214,7 @@ def tighten(path):
 def synth_all(plan, folder):
     """প্রতি দৃশ্যের কণ্ঠ। Gemini: আগে পুরোটা একবারে (কোটা বাঁচে) ও আসল বিরতিতে ভাগ; না পারলে দৃশ্য ধরে।
     edge-tts: সবসময় দৃশ্য ধরে, তাই বাক্য মাঝখানে কাটার সুযোগ নেই"""
-    engines = (["gemini"] if numbered("GEMINI_API_KEY") and E("TTS_ENGINE") != "edge" else []) + ["edge"]
+    engines = engine_order()
     texts = [clean(sc.get("speech_bn") or sc["narration_bn"]) for sc in plan["scenes"]]
     narrator = plan["narrator"]
     cache_key = key(narrator, "\n\n".join(texts))
@@ -222,6 +236,8 @@ def synth_all(plan, folder):
                     if not os.path.exists(path):
                         _audio_llm(text, path, narrator, "neutral", 0.7, engine)
                     paths.append(path)
+            if engine == "piper" and piper_tts.CREDIT not in str(plan.get("description", "")):
+                plan["description"] = f"{plan.get('description', '')}\n{piper_tts.CREDIT}".strip()   # লাইসেন্সের শর্ত
             return [tighten(x) for x in paths], engine
         except Exception as e:
             errors.append(f"{engine}: {type(e).__name__}: {safe(e)[:250]}")

@@ -3,7 +3,7 @@
 ফোল্ডার: assets/characters/<নাম>/front.svg, side.svg, back.svg (চারপেয়ে প্রাণীর জন্য শুধু side.svg যথেষ্ট)
 প্রতিটি অংশ <g id data-parent data-pivot="x,y" data-z>। মুখ-চোখ: mouth_closed|a|o|e, eyes_open|closed|angry|shock (parent=head)।
 <svg>-তে ঐচ্ছিক: data-rig="quadruped", data-facing, data-look, data-voice, data-height (মানুষের তুলনায়), data-mouth="x,y"।"""
-import os, hashlib
+import os, copy, glob, hashlib
 import xml.etree.ElementTree as ET
 from PIL import Image
 
@@ -14,8 +14,126 @@ NS = "http://www.w3.org/2000/svg"
 NEEDED = {"human": ("torso", "head", "uarm_l", "farm_l", "hand_l", "uarm_r", "farm_r", "hand_r"),
           "quadruped": ("body", "neck", "head", "leg_fl", "leg_fr", "leg_bl", "leg_br")}
 
+# ---------------- এক ফাইলে সব দিক (view_front, view_side, view_back) ----------------
+SHEET_DIRS = [ROOT, os.path.join(BASE, "assets", "character")]
+FACE = ("eyes_", "mouth_")
+ROBOT_LIKE = ("robot", "animal")
+
+def sheets():
+    """{ফাইলের নাম (ছোট হাতের): পথ}। এগুলো থাকলে কেবল এরাই অভিনয় করে"""
+    out = {}
+    for folder in SHEET_DIRS:
+        for path in sorted(glob.glob(os.path.join(folder, "*.svg"))):
+            out[os.path.splitext(os.path.basename(path))[0].lower()] = path
+    return out
+
+def _meta(path):
+    return ET.parse(path).getroot().attrib
+
+def find_sheet(*names):
+    table = sheets()
+    for n in names:
+        n = str(n or "").strip().lower()
+        if not n:
+            continue
+        for stem, path in table.items():
+            if n in (stem, stem.split("_")[0], str(_meta(path).get("data-name", "")).strip().lower()):
+                return path
+
+def cast_brief():
+    """লেখকের জন্য: কারা আছে"""
+    rows = []
+    for stem, path in sheets().items():
+        a = _meta(path)
+        rows.append({"id": stem.split("_")[0], "name": a.get("data-name", stem), "voice": a.get("data-voice") or "male",
+                     "look": ", ".join(x for x in (a.get("data-type"), a.get("data-dress")) if x), "role": a.get("data-role", "")})
+    return rows
+
+def cast(characters):
+    """পরিকল্পনার প্রতিটি চরিত্রকে আপনার কোনো SVG দেওয়া: নাম মিললে সেটাই, না হলে কম ব্যবহৃত ও গলা মেলে এমনটা"""
+    table = sheets()
+    if not table:
+        return characters
+    used = {}
+    for ch in characters:
+        path = find_sheet(ch.get("asset"), ch.get("id"), ch.get("name"))
+        if path:
+            ch["asset"] = os.path.splitext(os.path.basename(path))[0].lower()
+            used[ch["asset"]] = used.get(ch["asset"], 0) + 1
+        else:
+            ch.pop("asset", None)
+    for ch in characters:
+        if "asset" in ch:
+            continue
+        def score(stem):
+            a = _meta(table[stem])
+            return (used.get(stem, 0), a.get("data-voice") != ch.get("voice"), a.get("data-type") in ROBOT_LIKE, stem)
+        ch["asset"] = min(table, key=score)
+        used[ch["asset"]] = used.get(ch["asset"], 0) + 1
+    return characters
+
+def split_sheet(path):
+    """এক ফাইলের SVG → {view: (svg, {অংশ: <g>}, ধরন)}, বাকি রিগের বোঝার আকারে (নাম, অভিভাবক, স্তর)"""
+    ET.register_namespace("", NS)
+    root = ET.parse(path).getroot()
+    views = {g.get("id"): g for g in root if g.tag == f"{{{NS}}}g" and str(g.get("id", "")).startswith("view_")}
+    shared = [c for c in root if c.tag in (f"{{{NS}}}defs", f"{{{NS}}}style")]
+    out = {}
+    for view, stem in VIEWS:
+        box = views.get(f"view_{stem}")
+        if box is None:
+            continue
+        svg = ET.Element(f"{{{NS}}}svg", {"width": "600", "height": "1000", "viewBox": "0 0 600 1000"})
+        for key in ("data-height", "data-voice", "data-facing"):
+            if root.get(key):
+                svg.set(key, root.get(key))
+        svg.extend(shared)
+        inherited = {k: v for k, v in box.attrib.items() if k not in ("id", "transform")}
+        raw = [(c, str(c.get("id", ""))) for c in box if c.tag == f"{{{NS}}}g"]
+        parts = {i[len(stem) + 1:]: c for c, i in raw if i.startswith(stem + "_")}
+        if "head" not in parts or "torso" not in parts:
+            raise ValueError(f"{path}: view_{stem}-এ head/torso নেই")
+        groups = {}
+        for name, node in parts.items():
+            g = copy.deepcopy(node)
+            for k, v in inherited.items():
+                g.attrib.setdefault(k, v)
+            limb, _, hand = name.rpartition("_")
+            far = -1 if stem == "side" and hand == "l" else 1          # পাশ থেকে বাঁ অঙ্গ পেছনে
+            parent, z = {"torso": ("root", 0), "head": ("torso", 2), "uarm": ("torso", 3 * far), "farm": (f"uarm_{hand}", 1),
+                         "hand": (f"farm_{hand}", 1), "thigh": ("root", -2 if far < 0 else -1), "shin": (f"thigh_{hand}", 1),
+                         "foot": (f"shin_{hand}", 1), "skirt": ("root", -1)}.get(limb or name, (None, None))
+            if name.startswith(FACE):
+                parent, z = "head", 4
+                g.set("data-pivot", parts["head"].get("data-pivot"))
+            own = str(node.get("data-parent") or "")                  # ফাইলে দেওয়া থাকলে সেটাই চূড়ান্ত
+            if own:
+                own = own[len(stem) + 1:] if own.startswith(stem + "_") else own
+                if not name.startswith("thigh_") and (own == "root" or own in parts):   # রিগে ঊরু শরীরের মূলে থাকে (হাঁটা/বসা)
+                    parent = own
+            if node.get("data-z") is not None:
+                z = float(node.get("data-z"))
+            g.attrib.pop("display", None)                             # লুকানো ভঙ্গি আলাদা করে আঁকা হয়, দেখানো ঠিক করে রিগ
+            g.attrib.pop("visibility", None)
+            if parent is None or not g.get("data-pivot") or not len(g):
+                continue
+            g.set("id", name)
+            g.set("data-parent", parent)
+            g.set("data-z", str(z))
+            groups[name] = g
+            svg.append(g)
+        missing = [n for n in NEEDED["human"] if n not in groups]
+        if missing:
+            raise ValueError(f"{path}: view_{stem}-এ অংশ নেই {missing}")
+        out[view] = (svg, groups, "human")
+    if "main" not in out:
+        raise ValueError(f"{path}: view_front নেই")
+    return out
+
 def find(*names):
-    """নামগুলোর কোনোটির SVG ফোল্ডার থাকলে তার পথ"""
+    """নামগুলোর কোনোটির SVG ফাইল বা ফোল্ডার থাকলে তার পথ"""
+    if sheets():                                   # নিজের এক-ফাইল চরিত্র থাকলে পুরোনো ফোল্ডারগুলো বাদ
+        return find_sheet(*names)
     for n in names:
         n = os.path.basename(str(n or "").strip().lower())
         folder = os.path.join(ROOT, n)
@@ -24,6 +142,8 @@ def find(*names):
 
 def listing():
     """লেখক-এজেন্টের জন্য SVG চরিত্রের তালিকা"""
+    if sheets():
+        return [{"name": c["id"], "kind": "character", "look": c["look"], "voice": c["voice"], "emotions": []} for c in cast_brief()]
     rows = []
     for n in sorted(os.listdir(ROOT)) if os.path.isdir(ROOT) else []:
         if find(n):
@@ -35,7 +155,7 @@ def _first(folder):
     return next(p for p in (os.path.join(folder, f"{v}.svg") for _, v in VIEWS) if os.path.exists(p))
 
 def _xy(text):
-    return [float(v) for v in text.split(",")]
+    return [float(v) for v in text.replace(",", " ").split()]        # "x,y" বা "x y"
 
 def parse(path):
     """যাচাইসহ পড়া: (root উপাদান, {id: উপাদান}, ধরন)"""
@@ -71,18 +191,23 @@ def render(page, svg, groups, folder, key):
 def build(source, folder):
     from playwright.sync_api import sync_playwright
     os.makedirs(folder, exist_ok=True)
+    if os.path.isfile(source):                              # এক ফাইলে সব দিক
+        with open(source, "rb") as f:
+            digest = hashlib.md5(f.read()).hexdigest()[:8]
+        views = [(view, f"{digest}{view}", data) for view, data in split_sheet(source).items()]
+    else:
+        views = []
+        for view, stem in VIEWS:
+            path = os.path.join(source, f"{stem}.svg")
+            if os.path.exists(path):
+                with open(path, "rb") as f:
+                    views.append((view, hashlib.md5(f.read()).hexdigest()[:10], parse(path)))
     out = {}
     with sync_playwright() as p:
         browser = p.chromium.launch()
         try:
             page = browser.new_page()
-            for view, stem in VIEWS:
-                path = os.path.join(source, f"{stem}.svg")
-                if not os.path.exists(path):
-                    continue
-                with open(path, "rb") as f:
-                    key = hashlib.md5(f.read()).hexdigest()[:10]
-                svg, groups, kind = parse(path)
+            for view, key, (svg, groups, kind) in views:
                 out[view] = _entry(svg, groups, kind, render(page, svg, groups, folder, key), folder, key)
         finally:
             browser.close()
@@ -124,6 +249,9 @@ def _entry(svg, groups, kind, images, folder, key):
     if svg.get("data-mouth"):
         q = _xy(svg.get("data-mouth"))
         entry["points"]["mouth"] = [q[0] - head[0], q[1] - head[1]]
+    elif "mouth_closed" in groups and groups["mouth_closed"].get("data-pivot") == groups["head"].get("data-pivot"):
+        m = images["mouth_closed"].getbbox()
+        entry["points"]["mouth"] = [(m[0] + m[2]) / 2 - head[0], (m[1] + m[3]) / 2 - head[1]]
     elif "mouth_closed" in groups:
         q = _xy(groups["mouth_closed"].get("data-pivot"))
         entry["points"]["mouth"] = [q[0] - head[0], q[1] - head[1]]
