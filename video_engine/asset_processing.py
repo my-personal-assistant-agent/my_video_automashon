@@ -101,7 +101,7 @@ def puppets(s):
         for view, art in views.items():
             items.append({"kind": "character", "id": it["id"], "variant": view, "path": art["preview"], "parts": art["parts"],
                           "joints_of": art["joints_of"], "size": art["size"], "skin": art["skin"], "ok": True, "puppet": True,
-                          "rig_extra": {k: art[k] for k in ("kind", "points", "height_frac", "facing") if k in art},
+                          "rig_extra": {k: art[k] for k in ("kind", "points", "height_frac", "facing", "hidden", "anchors", "behaviors") if k in art},
                           "meta": {**m, "mouth": art["mouth"]},
                           "pose": {"eyes": art["eyes"], "eye_size": art["eye_size"], "mouth": art["mouth"], "skirt": art["skirt"], "source": "vision"}})
     return {"items": items}

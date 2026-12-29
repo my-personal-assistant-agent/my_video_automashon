@@ -1,15 +1,14 @@
 """রেসিপি না থাকলে: LLM পরিচিত ধাপ দিয়ে লেখে → কোড যাচাই → আসল রেন্ডার → Gemini ফ্রেম দেখে → pending/ → আপনি অনুমোদন করেন।
 
   python recipe_lab.py "বঁটিতে সবজি কাটা"
-  python recipe_lab.py --approve chop_vegetable
+স্থায়ী করতে HF dataset-এ ফাইলটা assets/pending/actions/ থেকে assets/actions/-এ সরান।
 নতুন ইফেক্ট-কোড বা নতুন বস্তু লাগলে কিছু লেখা হয় না; animation/missing.json-এ থাকে।"""
-import os, sys, json, shutil, subprocess, tempfile
+import os, sys, json, subprocess, tempfile
 from animation import recipes as rc
+from behaviors import registry
 from timeline import timeline_validator as tv
 from scene_planner import note_missing
 from llm import _llm, image_part, vision_model
-
-PENDING = os.path.join(rc.FOLDER, "pending")
 
 def write(task, problem=""):
     examples = [tv.RECIPES[n] for n in ("eat", "welding", "goat_pull") if n in tv.RECIPES]
@@ -37,6 +36,7 @@ def review(recipe, task):
     """রেন্ডার করে Gemini-কে দেখানো। ফল: (পাস?, কারণ)"""
     from tests import demo_scene
     name = recipe["name"]
+    tv.refresh()
     tv.RECIPES[name] = recipe
     folder = tempfile.mkdtemp()
     _, state = demo_scene.run(folder, render=True, cases={name: demo_scene.case(recipe)})[0]
@@ -50,6 +50,7 @@ def review(recipe, task):
     return res.get("understood") is True, str(res.get("problem", ""))
 
 def create(task):
+    tv.refresh()
     problem = ""
     for _ in range(3):
         r = write(task, problem)
@@ -69,22 +70,17 @@ def create(task):
             ok, problem = False, f"{type(e).__name__}: {e}"
         tv.RECIPES.pop(r["name"], None)
         if ok:
-            os.makedirs(PENDING, exist_ok=True)
-            path = os.path.join(PENDING, r["name"] + ".json")
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump(r, f, ensure_ascii=False, indent=1)
-            print("অনুমোদনের অপেক্ষায়:", path)
-            return path
+            with tempfile.TemporaryDirectory() as tmp:
+                draft = os.path.join(tmp, r["name"] + ".json")
+                with open(draft, "w", encoding="utf-8") as f:
+                    json.dump(r, f, ensure_ascii=False, indent=1)
+                return registry.publish(draft, "actions", r["name"] + ".json")   # assets/pending/actions/
     note_missing([task])
     print("পাস করেনি:", problem)
 
 if __name__ == "__main__":
     args = sys.argv[1:]
-    if len(args) == 2 and args[0] == "--approve":
-        name = os.path.basename(args[1])
-        shutil.move(os.path.join(PENDING, name + ".json"), os.path.join(rc.FOLDER, name + ".json"))
-        print("অনুমোদিত:", name)
-    elif args:
+    if args:
         create(" ".join(args))
     else:
         print(__doc__)

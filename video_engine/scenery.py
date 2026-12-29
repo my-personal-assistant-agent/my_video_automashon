@@ -1,20 +1,21 @@
-"""SVG দিয়ে ইন্টারেক্টিভ পরিবেশ (ব্যাকগ্রাউন্ড ছবির বদলে)।
+"""SVG দিয়ে ইন্টারেক্টিভ পরিবেশ (ব্যাকগ্রাউন্ড ছবির বদলে)। সব SVG থাকে HF dataset-এ, কোডের সাথে নয়।
 
-কোথায় থাকে: HF dataset assets/scenes/*.svg (আগে), তারপর রেপোর assets/scenes/*.svg।
+  assets/scenes/*.svg           : আপনার অনুমোদিত (স্থায়ী) পরিবেশ, সবার আগে
+  assets/pending/scenes/*.svg   : LLM-এর আঁকা; সাথে সাথেই ব্যবহার হয়, পরের ভিডিওতেও। আপনি assets/scenes/-এ সরালে স্থায়ী
 <svg viewBox data-ground="0.84" data-person="0.38" data-tags="village yard ...">
 ওপরের স্তরের <g> যা যা করতে পারে:
   data-anim  : sway bob pulse spin blink fall drift (সবসময় নড়ে)
   data-react : shake bend hop ripple glow flee      (চরিত্র/প্রাণী কাছে গেলে সাড়া)
   data-pivot="x,y" data-amp data-speed data-phase data-radius(চওড়ার ভাগ) data-parallax
-  data-front="1" (চরিত্রের সামনে)   data-when="night" (শুধু রাতে)
-LLM-এর বানানো পরিবেশ assets/pending/scenes/-এ যায়; আপনি দেখে assets/scenes/-এ সরালে তবেই ব্যবহার হয়।"""
+  data-front="1" (চরিত্রের সামনে)   data-when="night" বা "day"
+"""
 import os, re, glob, copy, json, hashlib
 import xml.etree.ElementTree as ET
 from PIL import Image
+from behaviors import registry
 
 E = os.environ.get
 BASE = os.path.dirname(os.path.abspath(__file__))
-FOLDER = os.path.join(BASE, "assets", "scenes")
 NS = "http://www.w3.org/2000/svg"
 ANIMS = ("sway", "bob", "pulse", "spin", "blink", "fall", "drift")
 REACTS = ("shake", "bend", "hop", "ripple", "glow", "flee")
@@ -44,67 +45,89 @@ def check(text):
                 errors.append(f"নিষিদ্ধ অ্যাট্রিবিউট {k}")
     return errors[:5]
 
-def library(folder):
-    """{নাম: স্থানীয় পথ}। HF-এর ফাইল একই নামের রেপো-ফাইলকে ছাপিয়ে যায়। pending/ কখনো নয়"""
-    out = {os.path.splitext(os.path.basename(p))[0]: p for p in sorted(glob.glob(os.path.join(FOLDER, "*.svg")))}
-    try:
-        from tools import hf_tools as store
-        if store.enabled():
-            for path, _ in store.list_dir("assets/scenes"):
-                if path.lower().endswith(".svg"):
-                    local = os.path.join(folder, "hf_scenes", os.path.basename(path))
-                    if not os.path.exists(local):
-                        os.makedirs(os.path.dirname(local), exist_ok=True)
-                        store.get_file(path, local)
-                    with open(local, encoding="utf-8") as f:
-                        bad = check(f.read())
-                    if bad:
-                        print("পরিবেশ বাদ:", path, bad)
-                    else:
-                        out[os.path.splitext(os.path.basename(path))[0]] = local
-    except Exception as e:
-        print("HF পরিবেশ পড়া যায়নি:", type(e).__name__)
+APPROVED, PENDING = "assets/scenes", "assets/pending/scenes"
+STOP = {"the", "and", "with", "for", "from", "near", "some", "very", "empty", "place", "view", "wide", "small", "big", "old", "new",
+        "day", "night", "time", "background", "scene", "that", "this", "into", "under", "over"}
+
+def local_pending():
+    return os.path.join(BASE, ".hf_assets", "pending_scenes")
+
+def library(folder, sub=APPROVED):
+    """{নাম: স্থানীয় পথ} HF dataset-এর একটি ফোল্ডার থেকে; যাচাইয়ে আটকানো ফাইল বাদ"""
+    out = {}
+    if sub == PENDING:                                  # HF না থাকলেও এই মেশিনে আঁকাগুলো আবার ব্যবহার হয়
+        out = {os.path.splitext(os.path.basename(p))[0]: p for p in sorted(glob.glob(os.path.join(local_pending(), "*.svg")))}
+    for name, path in registry.files("scenes", pending=sub == PENDING).items():
+        try:
+            with open(path, encoding="utf-8") as f:
+                bad = check(f.read())
+        except (OSError, UnicodeError) as e:
+            bad = [str(e)]
+        if bad:
+            print("পরিবেশ বাদ:", name, bad)
+        else:
+            out[name] = path
     return out
 
 def _words(text):
-    return {w.rstrip("s") for w in re.findall(r"[a-z\u0980-\u09ff]{3,}", str(text).lower())}
+    return {w.rstrip("s") for w in re.findall(r"[a-z\u0980-\u09ff]{3,}", str(text).lower())} - STOP
 
 def match(prompt, lib):
-    """(নাম, মিল কত)। নাম ও data-tags-এর সাথে বর্ণনার শব্দ মেলানো"""
+    """(নাম, মিল কত)। নাম ও data-tags-এর সাথে বর্ণনার শব্দ মেলানো; লাইব্রেরি খালি হলে (None, 0)"""
     want = _words(prompt)
     scored = []
     for name, path in lib.items():
         tags = ET.parse(path).getroot().get("data-tags", "")
         scored.append((len(want & (_words(tags) | _words(name.replace("_", " ")))), name))
+    if not scored:
+        return None, 0
     score, name = max(scored, key=lambda x: (x[0], x[1] == DEFAULT))
     return (name, score) if score else (DEFAULT if DEFAULT in lib else name, 0)
 
-def propose(prompt, lib):
-    """মিল না থাকলে LLM নতুন পরিবেশ আঁকে → assets/pending/scenes/ (রিভিউয়ের জন্য)। ফল: স্থানীয় পথ বা None"""
+SHAPE = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1242 2208" width="1242" height="2208" data-ground="0.84" '
+         'data-person="0.38" data-tags="village yard tree">sky and far things first, ground from y=1560 down, then e.g.\n'
+         '<g data-anim="sway" data-react="shake" data-pivot="1060,1640" data-amp="1.2">a tree</g>\n'
+         '<g data-anim="sway" data-react="bend" data-pivot="70,2110" data-front="1" data-amp="5">grass tuft</g>\n'
+         '<g data-react="flee" data-pivot="690,1760" data-radius=".2">a bird</g>\n'
+         '<g data-when="night">lit windows</g></svg>')
+
+def propose(prompt, example=None):
+    """মিল না থাকলে LLM নতুন পরিবেশ আঁকে → assets/pending/scenes/। ফল: স্থানীয় পথ বা None"""
     name = "scene_" + hashlib.md5(prompt.encode()).hexdigest()[:8]
-    local = os.path.join(BASE, "assets", "pending", "scenes", name + ".svg")
-    if os.path.exists(local):
-        return local
+    local = os.path.join(local_pending(), name + ".svg")
     try:
         from llm import _llm
         from tools import hf_tools as store
-        with open(lib.get(DEFAULT) or next(iter(lib.values())), encoding="utf-8") as f:
-            example = f.read()
-        out = _llm("Draw a 2D cartoon background as SVG for this place (no people, keep the ground in the lower middle empty): "
-                   f"{prompt}\nFollow the example's structure exactly: same viewBox, data-ground, data-person, data-tags, top-level <g> "
-                   f"elements with data-anim ({ANIMS}) and data-react ({REACTS}) and data-pivot. Only basic shapes and gradients; "
-                   'no text, image, script or external link. Return JSON {"svg": "..."}.\nExample:\n' + example[:9000])
-        text = str(out.get("svg") or "")
-        errors = check(text)
-        if errors:
+        if example:
+            with open(example, encoding="utf-8") as f:
+                example = f.read()[:9000]
+        ask = ("Draw a detailed, colourful 2D cartoon background as SVG for this place (no people; keep the ground in the lower "
+               f"middle empty): {prompt}\nUse viewBox 0 0 1242 2208. Put moving or reacting things in their own top-level <g> with "
+               f"data-anim ({ANIMS}), data-react ({REACTS}) and data-pivot; include at least 4 of them. data-tags = English words "
+               "naming the place. Only basic shapes and gradients; no text, image, script or external link. "
+               'Return JSON {"svg": "..."}.\nShape to follow:\n' + (example or SHAPE))
+        for _ in range(2):
+            text = str(_llm(ask).get("svg") or "")
+            errors = check(text) if text else ["খালি"]
+            if not errors and len(re.findall(r"data-(?:anim|react)=", text)) < 2:
+                errors = ["নড়ার অংশ নেই (data-anim / data-react)"]
+            if not errors:
+                break
+            ask += f"\nYour previous SVG was rejected: {errors}. Fix it."
+        else:
             print("নতুন পরিবেশ বাতিল:", errors)
             return None
+        ET.register_namespace("", NS)
+        root = ET.fromstring(text)                     # বর্ণনার শব্দ ট্যাগে যোগ: পরের ভিডিওতে খুঁজে পাওয়ার জন্য
+        root.set("data-tags", " ".join(sorted(_words(root.get("data-tags", "")) | _words(prompt))))
         os.makedirs(os.path.dirname(local), exist_ok=True)
-        with open(local, "w", encoding="utf-8") as f:
-            f.write(text)
+        ET.ElementTree(root).write(local, encoding="utf-8")
         if store.enabled():
-            store.put_file(local, f"assets/pending/scenes/{name}.svg")
-        print("নতুন পরিবেশ রিভিউয়ের জন্য রাখা হলো: assets/pending/scenes/" + name + ".svg")
+            try:
+                store.put_file(local, f"{PENDING}/{name}.svg")
+                print(f"নতুন পরিবেশ: {PENDING}/{name}.svg (রাখতে চাইলে {APPROVED}/-এ সরান)")
+            except Exception as e:
+                print("নতুন পরিবেশ HF-এ রাখা যায়নি:", type(e).__name__)
         return local
     except Exception as e:
         print("নতুন পরিবেশ আঁকা যায়নি:", type(e).__name__, str(e)[:100])
@@ -190,20 +213,22 @@ def render(path, folder, width, height):
     return out
 
 def background(prompt, folder, width, height, time="day"):
-    """make_background-এর বদলি। ব্যর্থ হলে None (তখন আগের ছবি-পদ্ধতি)"""
-    lib = library(folder)
-    if not lib:
+    """make_background-এর বদলি। ক্রম: অনুমোদিত → আগের আঁকা (pending) → নতুন আঁকা → যেকোনো অনুমোদিত। কিছুই না হলে None"""
+    approved = library(folder)
+    name, score = match(prompt, approved)
+    path = approved.get(name) if score else None
+    if not path:
+        pending = library(folder, PENDING)
+        other, found = match(prompt, pending)
+        path = pending.get(other) if found else propose(prompt, approved.get(name))
+        if not path:
+            path = approved.get(name) or pending.get(other)
+    if not path:
         return None
-    name, score = match(prompt, lib)
-    path = lib[name]
-    if not score:
-        new = propose(prompt, lib)
-        if new and E("SCENE_AUTO_USE") == "1":
-            path, name = new, os.path.splitext(os.path.basename(new))[0]
     try:
         r = render(path, folder, width, height)
     except Exception as e:
         print("SVG পরিবেশ আঁকা যায়নি:", type(e).__name__, str(e)[:100])
         return None
-    return {"kind": "background", "name": name, "path": r["image"], "place": "other", "time": "day", "ground_y": r["ground_y"],
-            "person_height": r["person_height"], "description": prompt[:120], "scenery": r["layers"]}
+    return {"kind": "background", "name": os.path.splitext(os.path.basename(path))[0], "path": r["image"], "place": "other", "time": "day",
+            "ground_y": r["ground_y"], "person_height": r["person_height"], "description": prompt[:120], "scenery": r["layers"]}

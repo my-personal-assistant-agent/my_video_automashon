@@ -1,34 +1,37 @@
-"""SVG পরিবেশ: রেপোর সব ফাইল নিরাপদ, বর্ণনা থেকে ঠিক পরিবেশ, ক্ষতিকর SVG বাতিল; RENDER_TEST=1 হলে স্তরও আঁকা"""
+"""SVG পরিবেশ: কোথা থেকে আসে, কোনটা আগে, LLM-এর আঁকা আবার ব্যবহার, ক্ষতিকর SVG বাতিল"""
 import os, tempfile, unittest
-import scenery
+from unittest import mock
+import scenery, llm
+
+HEAD = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1242 2208" data-tags="{}">'
+BODY = '<rect width="1242" height="2208" fill="#9cf"/><g data-anim="sway"><rect width="9" height="9"/></g><g data-react="shake"><circle r="9"/></g></svg>'
 
 class SceneryTests(unittest.TestCase):
     def setUp(self):
-        self.lib = scenery.library(tempfile.mkdtemp())
+        self.tmp = tempfile.mkdtemp()
+        for p in (mock.patch.object(scenery, "local_pending", lambda: os.path.join(self.tmp, "pending")),
+                  mock.patch.dict(os.environ, {"HF_TOKEN": "", "HF_REPO": ""})):
+            p.start()
+            self.addCleanup(p.stop)
 
-    def test_bundled_scenes_are_valid(self):
-        self.assertGreaterEqual(set(self.lib), {"village_yard", "city_street", "room", "riverside"})
-        for path in self.lib.values():
-            with open(path, encoding="utf-8") as f:
-                self.assertEqual(scenery.check(f.read()), [], path)
+    def test_llm_scene_is_used_and_found_again(self):
+        calls = []
+        def fake(*a, **k):
+            calls.append(1)
+            return {"svg": HEAD.format("mars") + BODY}
+        with mock.patch.object(llm, "_llm", fake), mock.patch.object(scenery, "render", lambda *a: {"image": "i", "ground_y": .84, "person_height": .38, "layers": []}):
+            first = scenery.background("red desert on mars", self.tmp, 100, 100)
+            again = scenery.background("a mars desert", self.tmp, 100, 100)
+        self.assertEqual((first["name"], len(calls)), (again["name"], 1))
 
-    def test_match(self):
-        self.assertEqual(scenery.match("a busy city street with shops", self.lib)[0], "city_street")
-        self.assertEqual(scenery.match("quiet river bank", self.lib)[0], "riverside")
-        self.assertEqual(scenery.match("surface of mars", self.lib), ("village_yard", 0))
+    def test_nothing_available(self):
+        with mock.patch.object(llm, "_llm", side_effect=RuntimeError("off")):
+            self.assertIsNone(scenery.background("mars", self.tmp, 100, 100))
 
     def test_unsafe_svg_is_rejected(self):
-        head = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">'
+        head = HEAD.format("x")
         for bad in ('<script>1</script>', '<image href="http://x/y.png"/>', '<rect onload="x()"/>', '<rect fill="url(http://x)"/>'):
             self.assertTrue(scenery.check(head + bad + "</svg>"), bad)
-
-    @unittest.skipUnless(os.environ.get("RENDER_TEST") == "1", "RENDER_TEST=1 দিলে চলবে")
-    def test_render_layers(self):
-        r = scenery.render(self.lib["village_yard"], tempfile.mkdtemp(), 1242, 2208)
-        self.assertTrue(os.path.exists(r["image"]))
-        reacts = {a for x in r["layers"] for a in x["react"]}
-        self.assertGreaterEqual(reacts, {"shake", "bend", "flee"})
-        self.assertTrue(any(x["front"] for x in r["layers"]))
 
 if __name__ == "__main__":
     unittest.main()

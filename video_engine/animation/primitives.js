@@ -37,5 +37,22 @@
       return out;
     },
     attached: (ops, who, t) => active(ops, "attach", who, t),
+    view: (ops, who, t) => active(ops, "view", who, t).map(o => o.view).pop() || null,
+    /* চরিত্রের নিজের অংশ: { নাম: {show, angle, size, x, y} }। x, y চরিত্র-উচ্চতার ভাগে */
+    parts(ops, who, t) {
+      const out = {};
+      for (const o of ops) {
+        if (o.kind !== "part" || o.who !== who) continue;
+        const s = out[o.part] = out[o.part] || { show: null, angle: null, size: 1, x: 0, y: 0 };
+        if (t < o.t0 || t >= o.end) continue;
+        const q = o.t1 > o.t0 ? V.ease((t - o.t0) / (o.t1 - o.t0)) : 1;
+        if (o.do === "show") s.show = true;
+        if (o.do === "hide") s.show = false;
+        if (o.do === "rotate") s.angle = (s.angle || 0) + o.angle * q;
+        if (o.do === "scale") s.size *= 1 + (o.size - 1) * q;
+        if (o.do === "shift") { s.x += o.by[0] * q; s.y += o.by[1] * q; }
+      }
+      return out;
+    },
   };
 })(typeof window !== "undefined" ? window : globalThis);

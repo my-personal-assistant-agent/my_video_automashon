@@ -12,11 +12,22 @@ CASES = {   # রেসিপি: (চরিত্র, action, objects)
 }
 ROOM = "village yard"
 
+def svg_folder(cid):
+    """পরীক্ষার চরিত্রের ফোল্ডার: SVG থাকে HF dataset-এ (নামিয়ে .hf_assets/-এ)"""
+    import svg_puppet
+    hit = svg_puppet.find(cid)
+    if hit:
+        return hit
+    for base in (os.path.join(svg_puppet.CACHE, "characters"), os.path.join(svg_puppet.CACHE, "animal"), svg_puppet.ROOT):
+        folder = os.path.join(base, cid)
+        if os.path.exists(os.path.join(folder, "side.svg")):
+            return folder
+
 def assets(folder, ids):
     os.makedirs(folder, exist_ok=True)
     items = []
     for cid in ids:
-        meta = {"svg": os.path.join(ap.os.path.dirname(os.path.abspath(ap.__file__)), "assets", "characters", cid),
+        meta = {"svg": svg_folder(cid),
                 "path": os.path.join(folder, "x.png"), "facing": "front", "style": "cartoon"}
         items += ap.puppets({"items": [{"kind": "character", "id": cid, "variant": "main", "meta": meta}]})["items"]
     ap.rig({"items": items})

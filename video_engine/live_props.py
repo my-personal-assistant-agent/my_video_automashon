@@ -3,6 +3,7 @@
 data-anim: sway (দোলা), bob (ওঠানামা), pulse (ফোলা-চুপসানো), spin (ঘোরা), grow (বড় হওয়া), fall (ঝরে পড়া), blink (জ্বলা-নেভা)"""
 import os, copy
 import xml.etree.ElementTree as ET
+from behaviors import registry
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 NS = "http://www.w3.org/2000/svg"
@@ -12,16 +13,10 @@ def find(name):
     name = os.path.basename(str(name or "").strip().lower())
     if not name:
         return None
-    cached = os.path.join(BASE, ".hf_assets", "props", name + ".svg")
-    try:
-        from tools import hf_tools as store
-        if store.enabled():
-            if not os.path.exists(cached):
-                os.makedirs(os.path.dirname(cached), exist_ok=True)
-                store.get_file(f"assets/props/{name}.svg", cached)
-            return cached
-    except Exception:
-        pass                                             # HF-এ SVG নেই: রেপো বা স্থির PNG
+    table = registry.files("props")                      # HF: assets/props/ ও assets/pending/props/
+    same = registry.variants(name, table)
+    if same:
+        return table[same[0]]
     local = os.path.join(BASE, "assets", "props", name + ".svg")
     return local if os.path.exists(local) else None
 

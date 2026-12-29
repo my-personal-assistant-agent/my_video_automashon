@@ -70,6 +70,32 @@
     p.inner.rotation = p.anim.includes("sway") ? .03 * Math.sin(t * 1.6) : 0;
   }
 
+  // HF-এর তোলা-যায় প্রপ (SVG) → বস্তু; উৎস = তলার মাঝখান, ১০০০ একক = চরিত্রের উচ্চতা
+  async function svgArt(def) {
+    const img = new Image();
+    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(def.svg);
+    await img.decode();
+    const back = new PIXI.Container(), s = new PIXI.Sprite(PIXI.Texture.from(img));
+    s.width = def.size[0] * 1000; s.height = def.size[1] * 1000;
+    s.position.set(-def.size[0] * 500, -def.size[1] * 1000);
+    back.addChild(s);
+    return { back, front: new PIXI.Container() };
+  }
+
+  // built-in action: চরিত্রের নিজের অংশ দেখানো/লুকানো/ঘোরানো/সরানো; প্রতি ফ্রেমে শুধু t থেকে
+  function ownParts(a, t) {
+    for (const [name, q] of Object.entries(V22.prims.parts(S.timeline.ops || [], a.id, t))) {
+      const node = a.nodes[name], part = a.rig.parts.find(p => p.name === name);
+      if (!node || !part) continue;
+      node.visible = q.show ?? !(a.rig.hidden || []).includes(name);
+      if (q.angle !== null || !/^(torso|head|uarm|farm|hand|thigh|shin|foot)/.test(name)) node.rotation = q.angle || 0;
+      if (!/^(torso|head|thigh|shin)/.test(name)) {
+        node.scale.set(q.size);
+        node.position.set(part.at[0] + q.x * a.rig.height, part.at[1] + q.y * a.rig.height);
+      }
+    }
+  }
+
   async function load(spec) {
     S = spec;
     try {
@@ -120,7 +146,7 @@
     if (S.timeline) {
       TL = V22.timeline(S.timeline);
       for (const o of S.timeline.objects) {
-        const def = S.timeline.types[o.type], art = V22.art(o.type, def.size);
+        const def = S.timeline.types[o.type], art = def.svg ? await svgArt(def) : V22.art(o.type, def.size);
         art.back.tint = S.tint;
         layer.addChild(art.back);
         if (art.front && art.front.children.length) { art.front.tint = S.tint; layer.addChild(art.front); }
@@ -147,6 +173,7 @@
           node.zIndex = p.z;
           nodes[p.parent].addChild(node);
           nodes[p.name] = node;
+          if ((R.hidden || []).includes(p.name)) node.visible = false;      // built-in action না চললে লুকানো
           if (/^(mouth|eyes)_/.test(p.name)) node.visible = p.name === "mouth_closed" || p.name === "eyes_open";
         }
         let mouth = null;
@@ -359,6 +386,10 @@ return { rig: R, root, nodes, mouth, lids };
     if (R.kind === "quadruped" && st.walk > 0)
       ["leg_fl", "leg_br", "leg_fr", "leg_bl"].forEach((n, i) => angles[n] = .35 * Math.sin(performanceTime * 10 + (i < 2 ? 0 : Math.PI)) * st.walk);
     a.gait = null;
+    if (R.kind === "bird" && st.walk > 0) {
+      for (const [n, sign] of [["leg_l", 1], ["leg_r", -1], ["wing_l", 1], ["wing_r", -1]])
+        if (N[n]) angles[n] = sign * .4 * Math.sin(performanceTime * 10) * st.walk;
+    }
     if (!R.limbs) return;
     if (side && st.walk > 0 && V22.rig.at(R, "shin_r")) {
       const g = gait(R, st.dist * bg.width / s, Math.min(1, st.walk));
@@ -465,6 +496,7 @@ return { rig: R, root, nodes, mouth, lids };
       a.root.x += off[0] * a.screen.h / a.tall; a.root.y += off[1] * a.screen.h / a.tall;
       if (ops.some(o => o.who === a.id && o.kind === "move" && t >= o.t0 && t <= o.end)) a.root.rotation = 0;
       const shift = off[0] * a.screen.h / a.tall;
+      ownParts(a, t);
       const limbPoint = limb => limb === "mouth" ? "mouth" : limb;
       const rest = limb => screenOf(a, V22.rig.point(a.rig, limbPoint(limb), anglesOf(a)));
       const targets = P.targets(ops, a.id, t, rest, { resolve, offset: toolOffset });
@@ -521,6 +553,10 @@ return { rig: R, root, nodes, mouth, lids };
       if (o.kind === "link" && t < o.t1) FX.link(resolve(o.a, t), resolve(o.b, t), t, unit);
       if (o.kind !== "fx") return;
       const live = t < o.t1, seed = S.seed + i * 101;
+      if (o.fx === "effect") {
+        if (live) { FX.layers(o.layers, ...resolve(o.at, t), t - o.t0, seed, unit); shown.push(o.name); }
+        return;
+      }
       if (o.fx === "trail") {
         if (!live && !o.keep) return;
         const k = V22.ease((t - o.t0) / Math.max(o.t1 - o.t0, .001)), a = bgPoint(o.from), b = bgPoint(o.to_point);
@@ -566,7 +602,7 @@ return { rig: R, root, nodes, mouth, lids };
         const fx = at("thigh_")[0] - Math.sin(th) * at("shin_")[1] - Math.sin(th + kn) * at("foot_")[1];
         plant = { key: d + g.step, x: (a.root.x + fx * a.root.scale.x - bg.x) / bg.width };
       }
-      return { id: a.id, view: a.viewName, plant, limbs: a.rig.limbs, u: st.u, v: st.v, x: a.root.x, y: a.root.y, h: sc.h, action: st.action, alpha: st.alpha, speaking: a.speaking && st.speaking,
+      return { id: a.id, actions: st.active, view: a.viewName, plant, limbs: a.rig.limbs, u: st.u, v: st.v, x: a.root.x, y: a.root.y, h: sc.h, action: st.action, alpha: st.alpha, speaking: a.speaking && st.speaking,
                foot_gap: (a.root.y - sc.base_y) / sc.h, walk: st.walk, sit: st.sit, hand_err,
                blocked: st.walk > .5 && V22.collision.blocked(st.u, st.v, TL.obstacles) };
     }) };
@@ -659,7 +695,8 @@ return { rig: R, root, nodes, mouth, lids };
     for (const a of actors) {
       const st = TL && TL.actor(a.id, t);
       if (st) {                                       // এই মুহূর্তে কোন দিকের রিগ
-        const name = a.views[st.view] ? st.view : "front";
+        const asked = V22.prims.view(S.timeline.ops || [], a.id, t);
+        const name = a.views[asked] ? asked : a.views[st.view] ? st.view : "front";
         for (const [n, v] of Object.entries(a.views)) v.root.visible = n === name;
         Object.assign(a, a.views[name]);
         a.viewName = name;

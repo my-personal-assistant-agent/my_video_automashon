@@ -34,6 +34,10 @@
     if (name === "hem") return [dir * h * .12, -h * .2];
     if (name === "mouth") return chain(rig, "head", rig.points?.mouth || rig.mouth || [0, -h * .08], angles);
     if (name === "head") return chain(rig, "head", [0, -h * .1], angles);
+    const a = rig.anchors?.[name];                        // চরিত্রের SVG-তে দেওয়া anchor
+    if (a) return chain(rig, a.part, a.at, angles);
+    if (name === "chest") return chain(rig, "torso", [0, -h * .18], angles);
+    if (name === "center") return [0, -h * .5];
     return chain(rig, name, [0, 0], angles);             // hand_l / hand_r = কবজি
   }
   V.rig = { has, reach, wrist, at, point };

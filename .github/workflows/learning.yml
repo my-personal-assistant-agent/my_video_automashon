@@ -26,5 +26,8 @@ jobs:
           FORCE_RESEARCH: "1"
         run: |
           printf '%s\n' "$APP_ENV" | tr -d '\r' > video_engine/.env
-          set -a; . video_engine/.env; set +a
+          set -a
+          . <(grep -E '^[A-Z_0-9]+=[^[:space:]#]' video_engine/.env.example | grep -v '^HF_REPO=' | tr -d '\r')
+          . video_engine/.env
+          set +a
           PYTHONPATH=video_engine python -m learning_pipeline.run

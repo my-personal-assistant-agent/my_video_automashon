@@ -43,6 +43,29 @@
           dot(x + Math.sin(p * 5 + hash(seed + i) * 6) * unit * .03, y - p * unit * .3, unit * (.03 + .08 * p), 0x9a9a9a, .3 * (1 - p));
         }
       },
+      /* ডেটা থেকে effect (assets/effects বা চরিত্রের built-in): প্রতি স্তর glow | aura | emit | smoke | light */
+      layers(list, x, y, t, seed, unit) {
+        list.forEach((L, j) => {
+          const tint = parseInt((L.color || "#ffffff").slice(1), 16), size = (L.size ?? (L.kind === "emit" ? .02 : .25)) * unit;
+          const alpha = L.alpha ?? .6, speed = L.speed ?? (L.kind === "emit" ? .5 : 1), life = L.life ?? .8, s0 = seed + j * 53;
+          if (L.kind === "glow") dot(x, y, size * (1 + .12 * Math.sin(t * speed * 6)), tint, alpha, "add");
+          else if (L.kind === "aura") {
+            const n = L.count ?? 14;
+            for (let i = 0; i < n; i++) {
+              const a = i / n * Math.PI * 2 + t * speed * 2;
+              dot(x + Math.cos(a) * size, y + Math.sin(a) * size * 1.6, size * .55, tint, alpha * (.6 + .4 * Math.sin(t * 5 + i)), "add");
+            }
+          } else if (L.kind === "emit") {
+            for (let i = 0; i < (L.count ?? 24); i++) {
+              const born = t / life + hash(s0 + i), age = (born % 1) * life, n = Math.floor(born) * 31 + i;
+              const a = hash(s0 + n) * Math.PI * 2, v = speed * unit * (.3 + .7 * hash(s0 + n + 7));
+              dot(x + Math.cos(a) * v * age, y + Math.sin(a) * v * age + .5 * (L.gravity ?? 0) * unit * age * age,
+                  size * (1.2 - age / life), tint, alpha * (1 - age / life));
+            }
+          } else if (L.kind === "smoke") this.smoke(x, y, t, s0, unit);
+          else if (L.kind === "light") this.light(x, y, t, s0, unit, true);
+        });
+      },
       mark(a, b, unit) {                                  // ঠান্ডা হওয়া ঝালাইয়ের দাগ
         marks.moveTo(a[0], a[1]).lineTo(b[0], b[1]).stroke({ width: unit * .018, color: 0x5a3a2a, cap: "round" });
         marks.moveTo(a[0], a[1]).lineTo(b[0], b[1]).stroke({ width: unit * .007, color: 0xff9a3c, cap: "round" });

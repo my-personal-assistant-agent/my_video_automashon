@@ -4,7 +4,9 @@ import os, json, tempfile, unittest
 @unittest.skipUnless(os.environ.get("RENDER_TEST") == "1", "RENDER_TEST=1 দিলে চলবে")
 class SmokeTest(unittest.TestCase):
     def test_recipe_scenes(self):
-        from tests.demo_scene import run
+        from tests.demo_scene import run, svg_folder
+        if not (svg_folder("rahim") and svg_folder("goat")):
+            self.skipTest("rahim/goat SVG HF dataset-এ নেই")
         for name, state in run(tempfile.mkdtemp(), render=True):
             clip = state["clips"][0]
             self.assertTrue(os.path.exists(clip), name)

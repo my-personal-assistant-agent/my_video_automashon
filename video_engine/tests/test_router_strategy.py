@@ -213,6 +213,8 @@ class GroqRoutingTests(unittest.TestCase):
 class CastAndVoiceTests(unittest.TestCase):
     def test_only_own_svg_cast_is_used(self):
         import svg_puppet as sp
+        if not sp.sheets():
+            self.skipTest("চরিত্রের SVG HF dataset-এ থাকে; এখানে নামানো নেই")
         people = sp.cast([{"id": "rafi", "voice": "child"}, {"id": "shopkeeper", "voice": "male"}])
         self.assertTrue({p["asset"] for p in people} <= set(sp.sheets()))
         self.assertEqual(people[0]["asset"], "rafi")

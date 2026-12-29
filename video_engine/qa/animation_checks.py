@@ -42,7 +42,7 @@ def check(samples, timeline=None, width=None):
             if "h" not in a:
                 continue
             at = f"{a['id']} t={s['t']:.1f}"
-            seen.add((a["id"], a["action"]))
+            seen.update((a["id"], x) for x in [a["action"], *a.get("actions", [])])
             if a.get("limbs") is False and timeline and any(x["id"] == a["id"] and x["actions"] for x in timeline["actors"]):
                 fail("rig", f"{a['id']}: হাত-পা নড়ানোর রিগ নেই")
             if not a["walk"] and not a["sit"] and a["alpha"] > .9 and not -.02 <= a["foot_gap"] <= .12:

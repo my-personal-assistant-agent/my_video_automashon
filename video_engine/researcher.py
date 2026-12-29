@@ -14,7 +14,7 @@ from typing import TypedDict
 import requests
 import data_manager as dm
 from tools.net import safe, check, graph
-from learning import knowledge
+from learning import knowledge, channel_report
 
 E = os.environ.get
 BD = datetime.timezone(datetime.timedelta(hours=6))
@@ -179,7 +179,8 @@ def youtube_public():
         print("ট্রেন্ড আনা যায়নি:", safe(e))
     queries = [q.strip() for q in (E("RESEARCH_QUERIES") or "বাংলা টেক এক্সপ্লেইন shorts,কীভাবে কাজ করে বাংলা,অজানা তথ্য বিজ্ঞান বাংলা,how it works explained shorts").split(",")]
     after = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=30)).strftime("%Y-%m-%dT00:00:00Z")
-    for q in queries[:5]:                                  # প্রতি সার্চে ১০০ কোটা ইউনিট
+    mine = [x["q"] for x in (dm.read("data/analysis/queries.json", {}) or {}).get("queries", [])]
+    for q in (mine[:3] + queries)[:5]:                     # প্রতি সার্চে ১০০ কোটা ইউনিট
         res = api.search().list(part="id", q=q, type="video", videoDuration="short", order="viewCount", publishedAfter=after,
                                 regionCode="BD", relevanceLanguage="bn", maxResults=15).execute()
         ids += [i["id"]["videoId"] for i in res.get("items", [])]
@@ -238,6 +239,16 @@ def own_videos(s):
     dm.write("data/own/channel.json", channels)
     return {"errors": errors, "counts": {"own": len(saved)}}
 
+def channel(s):
+    """চ্যানেলের অ্যানালিটিক্স ও তা থেকে সার্চ-প্রশ্ন"""
+    if not all(E(k) for k in OWN["YouTube"][1]):
+        return {}
+    try:
+        channel_report.run()
+    except Exception as e:
+        return {"errors": s.get("errors", []) + [f"চ্যানেল অ্যানালিটিক্স: {safe(e)}"]}
+    return {}
+
 def public_viral(s):
     errors = list(s.get("errors", []))
     old = {f"{v['platform']}:{v['video_id']}": v for v in (dm.read("data/public/viral.json", []) or [])}
@@ -289,9 +300,9 @@ def profile(s):
 def build_graph():
     from langgraph.graph import StateGraph, START, END
     g = StateGraph(S)
-    for fn in (own_videos, public_viral, study, profile):
+    for fn in (own_videos, channel, public_viral, study, profile):
         g.add_node(fn.__name__, fn)
-    for a, b in ((START, "own_videos"), ("own_videos", "public_viral"), ("public_viral", "study"), ("study", "profile"), ("profile", END)):
+    for a, b in ((START, "own_videos"), ("own_videos", "channel"), ("channel", "public_viral"), ("public_viral", "study"), ("study", "profile"), ("profile", END)):
         g.add_edge(a, b)
     return g.compile()
 

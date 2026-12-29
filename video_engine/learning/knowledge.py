@@ -58,17 +58,19 @@ SEARCHES = (("বাংলা টেক এক্সপ্লেইন shorts", 
             ("মোবাইল টিপস বাংলা shorts", "bn"), ("AI বাংলা ব্যাখ্যা", "bn"), ("how it works explained shorts", "en"),
             ("tech explained animation shorts", "en"), ("science explained shorts", "en"), ("kaise kaam karta hai shorts", "hi"))
 MIN_VIEWS = int(E("VIRAL_MIN_VIEWS") or 50000)
-MAX_SECONDS = int(E("VIRAL_MAX_SECONDS") or 90)
+MAX_SECONDS = int(E("VIRAL_MAX_SECONDS") or 180)
 PER_RUN = int(E("STUDY_PER_RUN") or 6)
 
 def discover(playbook, occasions):
     """প্রতি রানে ৫টা প্রশ্ন, দিন অনুযায়ী ঘুরে (প্রতি সার্চে ১০০ কোটা ইউনিট)"""
     own = [(q.strip(), "bn") for q in (E("VIRAL_QUERIES") or "").split(",") if q.strip()]
     pool = own or list(SEARCHES)
+    import data_manager as dm
+    mine = [] if own else [(x["q"], x.get("lang", "bn")) for x in (dm.read("data/analysis/queries.json", {}) or {}).get("queries", [])][:3]
     start = datetime.date.today().toordinal() * 5 % len(pool)
     api, ids = yt(), []
     after = (datetime.datetime.utcnow() - datetime.timedelta(days=365)).strftime("%Y-%m-%dT00:00:00Z")
-    for q, lang in (pool[start:] + pool[:start])[:5]:
+    for q, lang in (mine + pool[start:] + pool[:start])[:5]:          # আগে নিজের দর্শক-ভিত্তিক প্রশ্ন
         res = api.search().list(part="id", q=q, type="video", videoDuration="short", order="viewCount",
                                 publishedAfter=after, relevanceLanguage=lang, maxResults=15).execute()
         ids += [i["id"]["videoId"] for i in res.get("items", [])]
@@ -107,6 +109,10 @@ def top_comments(api, vid):
 LESSON = """Return JSON:
 {content_mode: one of jokes_compilation|explainer|story|poem|skit|motivation|info|other,
  topic, keywords: [up to 5 short words], occasion: string or "",
+ main_subject: what the video is really about in one line,
+ language_use: {address_form, vocabulary_level, sentence_length, words_or_phrase_types_that_hold_attention: [], how_words_are_used},
+ target_audience: {age_group, interests: [], need_or_emotion_addressed},
+ retention_map: [{at_seconds, what_keeps_the_viewer_here}],
  hook_type: one of question|surprising_fact|myth_bust|problem|mistake|challenge|comparison|other,
  angle: one of how_it_works|versus|myth_vs_fact|top_list|what_if|history|safety_tip|other,
  animation_ideas: [how the pictures and movement explain each point, as reusable technique],
@@ -201,12 +207,14 @@ def index_row(l):
 def compact(l):
     a, m = l["analysis"], l["meta"]
     pick = {"depth": l.get("depth", "deep"), "mode": a.get("content_mode"), "dur": m["duration_s"], "views_per_day": m["views_per_day"],
-            "published": m["published_bd"], "evergreen": a.get("evergreen"), "hook": a.get("hook"),
+            "published": m["published_bd"], "subject": a.get("main_subject"), "hook": a.get("hook"),
+            "words": a.get("language_use"), "audience": a.get("target_audience"), "retention_map": a.get("retention_map"),
+            "evergreen": a.get("evergreen"),
             "storytelling": a.get("storytelling"), "retention": a.get("retention_tactics"), "why_watch": a.get("why_people_watch"),
             "middle": a.get("middle"), "ending": a.get("ending"), "voice": a.get("voice"),
             "music": a.get("music"), "visuals": a.get("visuals"), "comment_insight": a.get("comment_insight"),
             "why_it_works": a.get("why_it_works"), "rules": a.get("reusable_rules"), "animation": a.get("animation_ideas")}
-    return json.dumps(pick, ensure_ascii=False)[:1600]
+    return json.dumps(pick, ensure_ascii=False)[:2600]
 
 def get_index():
     try:

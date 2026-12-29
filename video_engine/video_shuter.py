@@ -9,6 +9,7 @@ import requests
 from llm import _llm
 from job import duration
 from timeline import timeline_validator as tv
+from behaviors import library
 from qa import animation_checks
 import scene_planner
 
@@ -116,7 +117,7 @@ def add_timeline(plan, sc, spec, world):
     if old:                                                    # নতুন চরিত্র আগের অবস্থা পায় না
         old = {**old, "actors": {k: v for k, v in old["actors"].items() if k in ids}}
     speech = len(spec["env"]) / ANIM_FPS
-    res = tv.build(actions, objects, [{"id": a["id"], "x": a["x"], "tall": a["tall"], "rig": a["rig"].get("kind", "human")} for a in spec["actors"]],
+    res = tv.build(actions, objects, [actor_info(a) for a in spec["actors"]],
                    sc.get("speaker"), speech, bg, ANGLE_K[spec["angle"]], old)
     if res["errors"]:
         return res["errors"]
@@ -127,6 +128,14 @@ def add_timeline(plan, sc, spec, world):
     for a in spec["actors"]:
         a["enter"] = False                                     # হাঁটা এখন timeline থেকে
     return []
+
+def actor_info(a):
+    """validator-এর জন্য: রিগের ধরন, কোন অংশ আছে, anchor ও চরিত্রের নিজের (built-in) action/effect"""
+    rigs = [a["rig"], *a.get("views", {}).values()]
+    parts = sorted({p["name"] for r in rigs for p in r.get("parts") or []})
+    anchors = {n: v for r in rigs for n, v in (r.get("anchors") or {}).items()}
+    builtin = library.builtin(a["rig"].get("behaviors"), tv.TYPES, parts, anchors)
+    return {"id": a["id"], "x": a["x"], "tall": a["tall"], "rig": a["rig"].get("kind", "human"), "parts": parts, "anchors": anchors, "builtin": builtin}
 
 def strict():
     return E("STRICT_ACTIONS") != "0"
@@ -153,9 +162,9 @@ def scene_spec(s, i):
             x = next((q for q in (.18, .32, .5, .68, .82) if all(abs(q - a["x"]) >= .16 for a in actors)), x)
         right = x < .5 or (x == .5 and j % 2 == 0)
         voice = next((c.get("voice") for c in plan["characters"] if c["id"] == cid), "male")
-        actors.append({"id": cid, "sheet": man["chars"][cid]["sheet"], "rig": rig, "views": {v: ch["variants"][v] for v in ("side", "back") if v in ch["variants"]}, "x": x, "speaking": speaking, "emotion": mine,
+        actors.append({"id": cid, "sheet": man["chars"][cid]["sheet"], "rig": rig, "views": {v: ch["variants"][v] for v in ("side", "back", "top", "bottom") if v in ch["variants"]}, "x": x, "speaking": speaking, "emotion": mine,
                        "enter": cid not in prev, "flip": rig["facing"] in ("left", "right") and (rig["facing"] == "left") == right,
-                       "tall": rig.get("height_frac", 1.0) if rig.get("kind") == "quadruped" else CHAR_H.get(voice, 1.0), "phase": (j * 1.7 + len(cid)) % 6.28})
+                       "tall": rig.get("height_frac", 1.0) if rig.get("kind") in ("quadruped", "bird") else CHAR_H.get(voice, 1.0), "phase": (j * 1.7 + len(cid)) % 6.28})
     props = []
     for pk in sc.get("prop_keys") or []:
         p = man["props"].get(pk)

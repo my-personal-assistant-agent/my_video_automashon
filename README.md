@@ -67,12 +67,20 @@ learning_pipeline/      আলাদা learning producer: retention + versioned
 - `.env`-এ `VIDEO_STYLE=natok` না দিলে চরিত্রের ইঞ্জিন চলে না।
 - চরিত্র: `video_engine/assets/characters/<নাম>/front.svg, side.svg, back.svg` (গঠন `svg_puppet.py`-তে লেখা)। নমুনা: `rahim`, `goat`।
 - কাজ: `animation/recipes/*.json` (eat, goat_pull, fishing, welding)। রেসিপি শুধু ডেটা।
-- নতুন রেসিপি: `python recipe_lab.py "কাজের বর্ণনা"` → `recipes/pending/` → দেখে `python recipe_lab.py --approve <নাম>`।
+- নতুন রেসিপি: `python recipe_lab.py "কাজের বর্ণনা"` → HF `assets/pending/actions/` → দেখে `assets/actions/`-এ সরান।
 - যে কাজের রেসিপি নেই তার তালিকা: `animation/missing.json`।
 - রেন্ডার পরীক্ষা (LLM ছাড়া): `python -m tests.demo_scene /tmp/demo`
 
-## SVG ইন্টারেক্টিভ পরিবেশ ও লম্বা ভিডিও
-- পরিবেশ: HF `assets/scenes/*.svg` (আগে), তারপর `video_engine/assets/scenes/`। গঠন `scenery.py`-র শুরুতে লেখা।
-- মিল না থাকলে LLM নতুন পরিবেশ এঁকে `assets/pending/scenes/`-এ রাখে। দেখে `assets/scenes/`-এ সরালে (বা বদলে নতুন নামে রাখলে) তবেই ব্যবহার হয়।
-- ফাইলের `data-tags`-এ ইংরেজি শব্দ দিন; দৃশ্যের বর্ণনার সাথে সেটাই মেলানো হয়।
+## SVG (সব HF dataset-এ) ও লম্বা ভিডিও
+- কোডের সাথে কোনো SVG নেই। HF dataset: `assets/characters/`, `assets/animal/`, `assets/props/`, `assets/scenes/`।
+- মিল না থাকলে LLM নতুন পরিবেশ এঁকে `assets/pending/scenes/`-এ রাখে, সেই ভিডিওতেই ব্যবহার করে, পরেও করে। `assets/scenes/`-এ সরালে স্থায়ী।
 - `VIDEO_SECONDS=240`, `LONG_VIDEO_AFTER=360`, `VIDEO_RATIO=9:16`, `SCENERY=svg` (`image` দিলে আগের ছবি)।
+
+## চ্যানেল অ্যানালিটিক্স (learning)
+- `data/own/analytics.json`-এ জমা হয়, সারাংশ Telegram-এ আসে। সেখান থেকে সার্চ-প্রশ্ন বানিয়ে অন্যদের ভালো রিল দেখা হয়।
+- Google Cloud-এ YouTube Data API, YouTube Analytics API ও YouTube Reporting API চালু থাকতে হবে।
+
+## v40: Unified Behavior System
+- সব এসেট HF dataset-এর `assets/` থেকে; নতুন ফাইল দিলে পরের রানেই ব্যবহার হয়। ফাইল বানানোর নিয়ম: `ASSET_RULES.md`।
+- `behaviors/`: registry (স্ক্যান), library (যাচাই), scheduler (অংশ-লক, sequence), export (এজেন্টের চরিত্র → pending)।
+- HF ছাড়া পরীক্ষা: `ASSET_ROOT=/path/assets` (HF-এর `assets/` ফোল্ডারের মতো সাজানো)।

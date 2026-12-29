@@ -3,12 +3,12 @@
   const V = root.V22 = root.V22 || {};
   V.actorState = (actor, actions, t, poses) => {
     const s = { u: actor.u, v: actor.v, walk: 0, sit: actor.sitting ? 1 : 0, alpha: actor.hidden ? 0 : 1, inside: 0, facing: actor.facing || null,
-                hold: actor.holding || null, reach: null, gesture: null, speaking: false, action: "idle", view: "front", dist: 0, door: null };
+                hold: actor.holding || null, reach: null, gesture: null, speaking: false, action: "idle", view: "front", dist: 0, door: null, active: [] };
     let inDoor = actor.hidden ? actor.door || null : null;
     for (const a of actions) {
       if (t < a.t0) break;
       const dur = Math.max(a.t1 - a.t0, .001), f = V.clamp((t - a.t0) / dur, 0, 1), live = t < a.t1;
-      if (live) s.action = a.type;
+      if (live) { s.action = a.type; s.active.push(a.type); }
       if (a.path) {
         [s.u, s.v] = V.path.along(a.path, V.ease(f));
         if (live && (a.type === "walk_to" || a.type === "walk")) {

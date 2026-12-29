@@ -3,17 +3,23 @@
 animation/recipes/<নাম>.json: {name, about, roles: {actor, tool?, target?}, params: {times}, steps: [...]}
 ধাপ: move(part, to|by, time) attach(part, to) detach(part) pose(angles, time) face(face, time)
      link(from, to) particles(type, at) light(at, flicker) trail(at, keep) smoke(at) color_shift(at, color)
-     together: [...]  |  repeat(times, steps)"""
+     show(part) hide(part) rotate(part, angle) scale(part, size) shift(part, by) view(view) effect(name, at)
+     together: [...]  |  repeat(times, steps)
+actor.<অংশ> বা actor.<anchor>: চরিত্রের নিজের অংশ (built-in action-এ)। roles.actor "any" হলে যেকোনো চরিত্র।"""
 import os, json, glob
 
 FOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "recipes")
-EFFECTS = ("particles", "light", "trail", "smoke", "color_shift")
-STEPS = ("move", "attach", "detach", "pose", "face", "link", "repeat") + EFFECTS
+EFFECTS = ("particles", "light", "trail", "smoke", "color_shift", "effect")
+PART_STEPS = ("show", "hide", "rotate", "scale", "shift")
+TIMED = ("move", "pose", "view") + PART_STEPS          # এগুলো ঘড়ি এগিয়ে দেয়
+VIEWS = ("front", "side", "back", "top", "bottom")
+STEPS = ("move", "attach", "detach", "pose", "face", "link", "repeat", "view") + PART_STEPS + EFFECTS
 FACES = ("eyes_open", "eyes_closed", "eyes_angry", "eyes_shock", "mouth_closed", "mouth_a", "mouth_o", "mouth_e")
 PARTICLES = ("spark", "water", "crumb", "dust")
 ANGLES = ("torso", "head", "neck", "tail", "uarm_l", "farm_l", "uarm_r", "farm_r", "thigh_l", "thigh_r", "shin_l", "shin_r")
-ACTOR_POINTS = {"human": ("hand", "hand_l", "hand_r", "hand2", "mouth", "head", "hem", "root"),
-                "quadruped": ("mouth", "head", "root")}
+ACTOR_POINTS = {"human": ("hand", "hand_l", "hand_r", "hand2", "mouth", "head", "chest", "center", "hem", "root"),
+                "quadruped": ("mouth", "head", "center", "root"), "bird": ("mouth", "head", "center", "root"),
+                "any": ("hand", "hand_l", "hand_r", "hand2", "mouth", "head", "chest", "center", "root")}
 TARGET_POINTS = ("hem", "mouth", "head", "hand_l", "hand_r", "root")        # target একজন চরিত্র হলে
 
 def load(folder=FOLDER, types=None):
@@ -37,13 +43,14 @@ def _types():
     with open(os.path.join(os.path.dirname(FOLDER), "..", "interaction", "interaction_points.json"), encoding="utf-8") as f:
         return json.load(f)
 
-def validate(r, types):
+def validate(r, types, parts=None, anchors=None):
+    """parts/anchors: built-in action হলে ওই চরিত্রের নিজের অংশ ও anchor-এর নাম"""
     if not isinstance(r, dict) or not str(r.get("name", "")).replace("_", "").isalnum():
         return ["name দরকার (a-z, _)"]
     roles, errors = r.get("roles") or {}, []
     actor = roles.get("actor")
     if actor not in ACTOR_POINTS:
-        return ["roles.actor হবে human বা quadruped"]
+        return ["roles.actor হবে human, quadruped, bird বা any"]
     tool, target = roles.get("tool"), roles.get("target")
     if tool and not (tool in types and types[tool].get("tool")):
         errors.append(f"অজানা হাতিয়ার {tool}")
@@ -53,7 +60,7 @@ def validate(r, types):
     def point(ref):
         role, _, name = str(ref).partition(".")
         if role == "actor":
-            return name in ACTOR_POINTS[actor]
+            return name in ACTOR_POINTS[actor] or name in (anchors or ()) or name in (parts or ())
         if role == "tool":
             return bool(tool) and name in types.get(tool, {}).get("points", {})
         if role == "target" and target:
@@ -91,6 +98,20 @@ def validate(r, types):
                 a = s.get("angles")
                 if not isinstance(a, dict) or any(k not in ANGLES or not isinstance(v, (int, float)) or abs(v) > 2.5 for k, v in a.items()):
                     errors.append("pose: angles ভুল")
+            elif do in PART_STEPS:
+                role, _, name = str(s.get("part")).partition(".")
+                if role != "actor" or not name:
+                    errors.append(f"{do}: part হবে actor.<অংশ>")
+                elif do == "rotate" and not (isinstance(s.get("angle"), (int, float)) and abs(s["angle"]) <= 13):
+                    errors.append("rotate: angle (রেডিয়ান) চাই")
+                elif do == "scale" and not (isinstance(s.get("size"), (int, float)) and 0 <= s["size"] <= 4):
+                    errors.append("scale: size ০-৪")
+                elif do == "shift" and not (isinstance(s.get("by"), list) and len(s["by"]) == 2 and all(isinstance(v, (int, float)) and abs(v) <= 1 for v in s["by"])):
+                    errors.append("shift: by [x, y]")
+            elif do == "view" and s.get("view") not in VIEWS:
+                errors.append(f"view: হবে {VIEWS}")
+            elif do == "effect" and not (isinstance(s.get("name"), str) and s.get("at")):
+                errors.append("effect: name ও at চাই")
             elif do == "face" and s.get("face") not in FACES:
                 errors.append(f"face: অজানা {s.get('face')}")
             elif do in EFFECTS and not s.get("at"):
@@ -126,7 +147,7 @@ def flatten(recipe, times):
             else:
                 d = s.get("time", .5 if s["do"] in EFFECTS else 0)
                 out.append((clock, clock + d, s))
-                clock += d if s["do"] in ("move", "pose") or s["do"] in EFFECTS else 0
+                clock += d if s["do"] in TIMED or s["do"] in EFFECTS else 0
         return clock
     total = run(recipe["steps"], 0.0)
     return out, total

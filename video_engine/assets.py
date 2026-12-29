@@ -3,7 +3,7 @@
   - ফোল্ডারের নাম বা ফাইলের নামের শুরু ইঙ্গিত দেয়: characters/ বা char_*, backgrounds/ বা bg_*, props/ বা prop_*; না থাকলে Gemini ছবি দেখে ঠিক করে।
   - একই চরিত্রের ভিন্ন আবেগের ছবি: ma.png, ma__happy.png, ma__sad.png, ma__angry.png ... (আবেগ অনুযায়ী বদলায়)।
   - JPG চরিত্র হলে rembg দিয়ে (না পারলে GrabCut) নিজে কেটে স্বচ্ছ PNG করা হয়। PNG-তে স্বচ্ছতা থাকলে হুবহু ব্যবহার।
-  - ভাণ্ডারে না থাকলে চরিত্র/প্রপের জন্য আগে অনলাইনে CC0 PNG খোঁজা, না পেলে ছবি-মডেল (FLUX) দিয়ে বানানো, ব্যাকগ্রাউন্ড না পারলে সাধারণ রং-ঢাল দিয়ে; বানানো ছবি HF assets/generated/-এ জমে, তাই চরিত্র পরের ভিডিওতেও একই থাকে।
+  - ভাণ্ডারে না থাকলে চরিত্র/প্রপের জন্য আগে অনলাইনে CC0 PNG খোঁজা, না পেলে ছবি-মডেল (FLUX) দিয়ে বানানো, ব্যাকগ্রাউন্ড না পারলে সাধারণ রং-ঢাল দিয়ে; বানানো ছবি HF assets/pending/images/-এ জমে, তাই চরিত্র পরের ভিডিওতেও একই থাকে।
   - Gemini প্রতিটি নতুন ছবি দেখে মেটাডাটা লেখে (কোন দিকে মুখ, মাথা কোথায় শেষ, মুখ কোথায়, মাটির রেখা কোথায়...) -> assets/catalog.json।"""
 import os, re, io, json, hashlib, shutil
 import numpy as np, cv2
@@ -206,7 +206,10 @@ def brief():
         else:
             rows.append({"name": n, "kind": "prop", "desc": e.get("description")})
     import svg_puppet
-    return (svg_puppet.listing() + rows)[:80]
+    from behaviors import registry
+    rows += [{"name": n, "kind": "prop", "desc": n.replace("_", " ")} for n in registry.files("props")]
+    rows += [{"name": n, "kind": "background", "desc": n.replace("_", " ")} for n in registry.files("scenes")]
+    return (svg_puppet.listing() + rows)[:120]
 
 def find(name, kind):
     cat = catalog()
@@ -255,6 +258,15 @@ def make_character(ch, seed, folder):
     if (os.environ.get("CHARACTER_SOURCE") or "puppet") != "image":          # কোডে আঁকা: সামনে/পাশে/পেছনে একই চেহারা
         import puppet, provenance
         voice = ch.get("voice") or "male"
+        try:                                        # এজেন্টের তৈরি চরিত্র এক ফাইলের SVG হয়ে assets/pending/characters/-এ
+            from behaviors import export
+            sheet = export.save_character(look, voice, ch["id"], str(ch.get("name") or ch["id"]))
+            art = svg_puppet.build(sheet, folder)["main"]
+            provenance.record(art["preview"], "code_generated", "owner_generated")
+            return {"path": art["preview"], "svg": sheet, "name": os.path.basename(art["preview"])[:-4], "look": look,
+                    "voice": voice, "style": "cartoon", "facing": "front", "mouth_overlay": False}
+        except Exception as e:
+            print("চরিত্রের SVG বানানো যায়নি, সরাসরি আঁকা:", safe(e))
         art = puppet.build(look, voice, ch["id"], folder)["main"]
         provenance.record(art["preview"], "code_generated", "owner_generated")
         return {"path": art["preview"], "puppet": ch["id"], "name": os.path.basename(art["preview"])[:-4], "look": look, "voice": voice,
@@ -262,7 +274,7 @@ def make_character(ch, seed, folder):
     h = hashlib.md5(f"{look}{ch.get('voice')}".encode()).hexdigest()[:8]
     name = f"gen_{slug(ch['id'])}_{h}"
     raw, png = os.path.join(folder, name + "_raw.png"), os.path.join(folder, name + ".png")
-    remote = f"assets/generated/{name}.png"
+    remote = f"assets/pending/images/{name}.png"
     if os.path.exists(png):
         return {"path": png, **normalize({"look": look, "voice": ch.get("voice")}, "character", png, png), "name": name}
     if store.enabled():
@@ -292,7 +304,7 @@ def make_background(prompt, seed, folder, kind_hint="street", time="day"):
     h = hashlib.md5(f"{prompt}{time}".encode()).hexdigest()[:10]
     name = f"bg_{h}" + ("_wide" if frame.wide() else "")      # খাড়া আর চওড়া ছবি আলাদা জমে
     path = os.path.join(folder, name + ".jpg")
-    remote = f"assets/generated/{name}.jpg"
+    remote = f"assets/pending/images/{name}.jpg"
     meta = {"kind": "background", "name": name, "place": kind_hint, "time": time, "ground_y": .84, "person_height": .38, "description": prompt[:120]}
     if os.path.exists(path):
         return {**meta, "path": path}
@@ -335,7 +347,38 @@ def make_prop(prompt, seed, folder):
             _gen_image(f"{prompt}, single object, centered, plain flat white background, clean outlines, flat colors, no text", seed, raw, (768, 768))
             cut(raw, png)
         trim(png)
+        _upload(png, f"assets/pending/props/{name}.png")
     return {"kind": "prop", "name": name, "path": png, "height_frac": .4}
+
+def svg_prop(name, folder):
+    """assets/props/<নাম>.svg (গাছ ইত্যাদি; goat_2-এর মতো সংখ্যাওয়ালা নামও) → স্থির ছবি; নড়াচড়া live_props করে"""
+    import live_props
+    path = live_props.find(name)
+    if not path:
+        return None
+    try:
+        import xml.etree.ElementTree as ET
+        from playwright.sync_api import sync_playwright
+        root = ET.parse(path).getroot()
+        _, _, w, h = [float(v) for v in root.get("viewBox").split()]
+        stem = slug(os.path.splitext(os.path.basename(path))[0])
+        png = os.path.join(folder, f"svgprop_{stem}_{hashlib.md5(open(path, 'rb').read()).hexdigest()[:8]}.png")
+        if not os.path.exists(png):
+            k = 800 / max(w, h)
+            size = {"width": max(int(w * k), 1), "height": max(int(h * k), 1)}
+            ET.register_namespace("", "http://www.w3.org/2000/svg")
+            root.set("width", str(size["width"])); root.set("height", str(size["height"]))
+            with sync_playwright() as p:
+                browser = p.chromium.launch()
+                try:
+                    page = browser.new_page(viewport=size)
+                    page.set_content('<body style="margin:0">' + ET.tostring(root, encoding="unicode"))
+                    page.screenshot(path=png, omit_background=True)
+                finally:
+                    browser.close()
+        return {"kind": "prop", "name": stem, "path": png, "height_frac": float(root.get("data-height", .4))}
+    except Exception as e:
+        print("SVG প্রপ আঁকা যায়নি:", name, safe(e))
 
 # ---------------- পরিকল্পনার সাথে মেলানো ----------------
 def prepare(plan, folder):
@@ -387,7 +430,7 @@ def prepare(plan, folder):
             pk = slug(pr.get("asset") or pr.get("prompt") or f"p{j}")
             pe = cut_["props"].get(pk)
             if not (pe and os.path.exists(pe["path"])):
-                pe = find(pr.get("asset"), "prop")
+                pe = svg_prop(pr.get("asset"), folder) or find(pr.get("asset"), "prop")
                 if pe is None and pr.get("prompt"):
                     try:
                         pe = make_prop(pr["prompt"], seed + 50 + i * 3 + j, folder)
