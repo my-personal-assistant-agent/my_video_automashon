@@ -14,7 +14,6 @@ import writer, scene_planner, provenance, memory
 import frame
 from explainer import writer as explainer_writer, render as explainer_render, animator
 from learning import skills
-from qa import render_checks, animation_checks
 from job import duration
 from tools import hf_tools as store
 from learning import knowledge
@@ -164,23 +163,7 @@ def render(s):
             scene["speech_bn"] = scene.get("speech_bn") or scene.get("narration_bn", "")
     auds, _ = voice.synth_all(s["plan"], p.JOB)
     plan, manifest = asset_processing.run(s["plan"], p.JOB)                  # ছবি জোগাড় ও প্রক্রিয়া
-    tried = {}                                                # দৃশ্য → কতবার ব্যর্থ
-    while True:
-        try:
-            clips = video_shuter.run(plan, manifest, auds, p.JOB, s["seed"])     # PixiJS দৃশ্য
-            break
-        except animation_checks.ActionError as e:          # মাপে ব্যর্থ দৃশ্য পরিকল্পক শুধরে আবার
-            n = tried[e.scene] = tried.get(e.scene, 0) + 1
-            if n <= 2 and scene_planner.repair(plan, e.scene, e.issues):
-                continue
-            scene = plan["scenes"][e.scene]
-            old = scene.get("actions") or []
-            if not old:
-                raise                                       # action ছাড়াও ব্যর্থ: অন্য সমস্যা
-            # প্রথমে শুধু রেসিপি-কাজ বাদ; তাতেও না হলে এই দৃশ্যের সব action বাদ (চরিত্র দাঁড়িয়ে থাকবে)
-            rest = [a for a in old if a.get("type") not in scene_planner.tv.RECIPES]
-            scene["actions"] = rest if len(rest) < len(old) else []
-            print(f"দৃশ্য {e.scene}: ভুল action বাদ দিয়ে আবার:", e.issues[:3])
+    clips = video_shuter.run(plan, manifest, auds, p.JOB, s["seed"])     # আগে পুরো প্ল্যান, তারপর আঁকা
     return finish_render(s, plan, clips, auds)
 
 def judge_node(s):

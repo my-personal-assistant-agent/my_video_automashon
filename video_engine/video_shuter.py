@@ -2,7 +2,7 @@
 
 direct (_llm: প্রতি দৃশ্যের ভঙ্গি/ইফেক্ট) → timeline → shoot (Chromium + PixiJS → ffmpeg) → verify ─(বাদ পড়লে আবার)→ shoot
 """
-import os, json, math, time, base64, hashlib, subprocess
+import os, copy, json, math, time, base64, hashlib, subprocess
 from typing import TypedDict
 import numpy as np
 import requests
@@ -64,7 +64,7 @@ def pixi_js():
 # ---------------- গ্রাফের নোড ----------------
 class S(TypedDict, total=False):
     plan: dict; manifest: dict; auds: list; job: str; seed: int
-    notes: list; specs: list; clips: list; tries: int
+    notes: list; specs: list; clips: list; tries: int; checks: list; dropped: list
 
 def direct(s):
     """_llm ঠিক করে দেয় কোন দৃশ্যে কোন ভঙ্গি ও ইফেক্ট। উত্তর job/direction.json-এ জমে, তাই একই লাইনে আবার জিজ্ঞেস হয় না"""
@@ -187,25 +187,80 @@ def scene_spec(s, i):
             "bubble": sc.get("bubble") if isinstance(sc.get("bubble"), dict) else None,
             "transition": sc.get("transition", "cut"), "seed": s["seed"] + i, **s["notes"][i]}
 
+# ---------------- ধাপ ১: পুরো প্ল্যান (আঁকার আগে সব দৃশ্য বানানো ও যাচাই) ----------------
+def _attempt(s, i, base, world, actions, probe):
+    """এই action-তালিকা দিয়ে দৃশ্যটা চলে কিনা। ফল: (ভুল, spec, নতুন world, qa)"""
+    plan = s["plan"]
+    sc = {**plan["scenes"][i], "actions": actions}
+    spec, after = copy.deepcopy(base), copy.deepcopy(world)
+    errors, qa = add_timeline(plan, sc, spec, after), None
+    if not errors and spec.get("timeline"):
+        qa = probe(spec)
+        if qa and animation_checks.failed(qa):
+            errors = qa["issues"]
+    return errors, spec, after, qa
+
+def plan_scene(s, i, world, probe):
+    """কখনো থামে না: পুরোটা → (একবার LLM দিয়ে শুধরানো) → একটা একটা করে যোগ, যেটা ভাঙে সেটা বাদ → কাজ ছাড়া দৃশ্য।
+    ফল: (spec, world, qa, [(বাদ পড়া action, কারণ)], সতর্কতা)"""
+    plan, sc = s["plan"], s["plan"]["scenes"][i]
+    base = scene_spec(s, i)
+    errors, spec, after, qa = _attempt(s, i, base, world, sc.get("actions") or [], probe)
+    if errors and strict() and sc.get("actions") and scene_planner.repair(plan, i, errors):
+        base = scene_spec(s, i)
+        errors, spec, after, qa = _attempt(s, i, base, world, sc.get("actions") or [], probe)
+    if not errors:
+        return spec, after, qa, [], []
+    kept, dropped = [], []
+    good = _attempt(s, i, base, world, [], probe)              # কোনো কাজ ছাড়া ভিত্তি
+    for action in sc.get("actions") or []:
+        trial = _attempt(s, i, base, world, kept + [action], probe)
+        if trial[0]:
+            dropped.append((action, trial[0][0]))
+        else:
+            kept, good = kept + [action], trial
+    if not kept and len(dropped) > 1 and all(why.startswith("rig: মাপা যায়নি") for _, why in dropped):
+        raise RuntimeError(f"মঞ্চের কোডই চলছে না (action-এর দোষ নয়): {dropped[0][1]}")   # চুপচাপ সব কাজ ফেলে দেওয়া নয়
+    sc["actions"] = kept
+    errors, spec, after, qa = good
+    if errors and spec.get("timeline") is None:                # বস্তু সাজানোতেই ভুল: সাধারণ দৃশ্য
+        spec, after = copy.deepcopy(base), copy.deepcopy(world)
+    return spec, after, qa, dropped, errors[:3]
+
+def _step(a):
+    text = a.get("type", "?") + (f"({a['target']})" if a.get("target") else "")
+    return f"{a.get('actor', '?')}: {text}" + (f" + {a['effect']}" if a.get("effect") else "")
+
+def describe(plan, i, dropped, warnings):
+    """দৃশ্যের ধাপ: ১ → ২ → ৩"""
+    sc = plan["scenes"][i]
+    steps = []
+    for a in sc.get("actions") or []:
+        if a.get("with") == "previous" and steps:
+            steps[-1] += f" ও {_step(a)}"                        # একসাথে
+        else:
+            steps.append(_step(a))
+    chain = " → ".join(f"[{n}] {t}" for n, t in enumerate(steps, 1)) or "[1] কথা বলা (আলাদা কাজ নেই)"
+    lines = [f"দৃশ্য {i + 1}/{len(plan['scenes'])}: {chain}"]
+    lines += [f"    বাদ: {_step(a)}  কারণ: {why}" for a, why in dropped]
+    lines += [f"    সতর্কতা: {w}" for w in warnings]
+    return "\n".join(lines)
+
 def timeline(s):
-    specs, world = [], {}
-    for i, sc in enumerate(s["plan"]["scenes"]):
-        spec = scene_spec(s, i)
-        errors = add_timeline(s["plan"], sc, spec, world)
-        for _ in range(2):                                     # ভুল হলে পরিকল্পক ভুলটা দেখে শুধরে দেয়
-            if not (errors and strict() and scene_planner.repair(s["plan"], i, errors)):
-                break
-            errors = add_timeline(s["plan"], sc, spec, world)
-        if errors and any(a.get("type") in tv.RECIPES for a in sc.get("actions") or []):
-            print("রেসিপি বসানো গেল না, ওই কাজ বাদ:", errors[:3])   # বাড়তি কাজের জন্য পুরো রান থামবে না
-            sc["actions"] = [a for a in sc["actions"] if a.get("type") not in tv.RECIPES]
-            errors = add_timeline(s["plan"], sc, spec, world)
-        if errors:
-            if strict():
-                raise animation_checks.ActionError(i, errors)
-            print("দৃশ্যের action বাদ (STRICT_ACTIONS=0):", errors[:3])
-        specs.append(spec)
-    return {"specs": specs, "tries": 0}
+    """সব দৃশ্যের প্ল্যান একবারে চূড়ান্ত করে job/scene_plan.txt-এ লেখে; shoot() শুধু সেটা চালায়"""
+    specs, checks, report, dropped_all, world = [], [], [], [], {}
+    with Prober() as probe:
+        for i in range(len(s["plan"]["scenes"])):
+            spec, world, qa, dropped, warnings = plan_scene(s, i, world, probe)
+            specs.append(spec)
+            checks.append(qa)
+            dropped_all += dropped
+            report.append(describe(s["plan"], i, dropped, warnings))
+            print(report[-1])
+    os.makedirs(s["job"], exist_ok=True)
+    with open(os.path.join(s["job"], "scene_plan.txt"), "w", encoding="utf-8") as f:
+        f.write("\n".join(report) + "\n")
+    return {"specs": specs, "checks": checks, "dropped": dropped_all, "tries": 0}
 
 def _clip_path(s, spec):
     code = b""
@@ -231,78 +286,102 @@ def _with_urls(spec, files):
         item["sheet"] = [url(png), url(data)]
     return out
 
+class _Browser:
+    """Chromium + stage পাতা; প্ল্যান যাচাই ও আঁকা দুটোই এটা দিয়ে"""
+    def __init__(self):
+        self.pw = self.browser = None
+        self.files = {}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        if self.browser:
+            self.browser.close()
+            self.pw.stop()
+
+    def page(self, spec, errors):
+        if not self.browser:                                   # দরকার না হলে ব্রাউজার খোলেই না
+            from playwright.sync_api import sync_playwright
+            self.lib = pixi_js()
+            self.font = E("FONT_PATH") or next((f for f in FONTS if os.path.exists(f)), None)
+            self.pw = sync_playwright().start()
+            self.browser = self.pw.chromium.launch(args=["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"])
+        page = self.browser.new_page(viewport={"width": W, "height": H})
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.route(ORIGIN + "**", self.serve)
+        try:
+            page.goto(ORIGIN)
+            page.evaluate("spec => window.stage.load(spec)", _with_urls(spec, self.files))
+        except Exception:
+            page.close()
+            raise
+        return page
+
+    def serve(self, route):
+        u = route.request.url[len(ORIGIN):]
+        if u == "":
+            return route.fulfill(content_type="text/html", body=PAGE)
+        path = {"pixi.js": self.lib, "font.ttf": self.font, **{m: os.path.join(BASE, m) for m in MODULES}}.get(u) or self.files.get(u[2:])
+        if path and os.path.exists(path):
+            kind = {".js": "text/javascript", ".json": "application/json", ".png": "image/png", ".jpg": "image/jpeg"}
+            return route.fulfill(path=path, content_type=kind.get(os.path.splitext(path)[1], "application/octet-stream"))
+        route.fulfill(status=404, body="")
+
+class Prober(_Browser):
+    """ছবি না এঁকে শুধু মাপ। ফল: qa; ব্রাউজারে ভুল হলে সেটাও ব্যর্থতা হিসেবে"""
+    def __call__(self, spec):
+        errors = []
+        try:
+            page = self.page(spec, errors)
+            try:
+                return animation_checks.check([page.evaluate("k => window.stage.probe(k)", k)
+                                               for k in animation_checks.sample_frames(spec["frames"])], spec["timeline"])
+            finally:
+                page.close()
+        except Exception as e:
+            why = f"rig: মাপা যায়নি {type(e).__name__}: {str(e)[:150]} {'; '.join(errors[-2:])}"
+            return {**{k: "pass" for k in animation_checks.KEYS}, "rig": "fail", "issues": [why]}
+
+# ---------------- ধাপ ২: প্ল্যান অনুযায়ী শুধু আঁকা ----------------
 def shoot(s):
     """যে দৃশ্যের ক্লিপ নেই শুধু সেগুলো: PixiJS-এ ফ্রেম এঁকে ffmpeg-এ পাঠানো"""
     paths = [_clip_path(s, sp) for sp in s["specs"]]
-    todo = [(sp, p) for sp, p in zip(s["specs"], paths) if not os.path.exists(p)]
+    checks = s.get("checks") or [None] * len(paths)
+    todo = [(sp, p, qa) for sp, p, qa in zip(s["specs"], paths, checks) if not os.path.exists(p)]
     if todo:
-        from playwright.sync_api import sync_playwright
-        lib, files = pixi_js(), {}
-        font = E("FONT_PATH") or next((f for f in FONTS if os.path.exists(f)), None)
-
-        def serve(route):
-            u = route.request.url[len(ORIGIN):]
-            if u == "":
-                return route.fulfill(content_type="text/html", body=PAGE)
-            path = {"pixi.js": lib, "font.ttf": font, **{m: os.path.join(BASE, m) for m in MODULES}}.get(u) or files.get(u[2:])
-            if path and os.path.exists(path):
-                kind = {".js": "text/javascript", ".json": "application/json", ".png": "image/png", ".jpg": "image/jpeg"}
-                return route.fulfill(path=path, content_type=kind.get(os.path.splitext(path)[1], "application/octet-stream"))
-            route.fulfill(status=404, body="")
-
-        with sync_playwright() as p:
-            browser = p.chromium.launch(args=["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"])
-            try:
-                budget, began = float(E("RENDER_BUDGET_MIN") or 80) * 60, time.time()
-                for spec, out in todo:
-                    if time.time() - began > budget:           # যা হয়েছে থাকে; পরের রানে বাকিটা
-                        raise RuntimeError("রেন্ডারের সময়-সীমা শেষ")
-                    started = time.time()
-                    page = browser.new_page(viewport={"width": W, "height": H})
-                    errors = []
-                    page.on("pageerror", lambda e: errors.append(str(e)))
-                    page.route(ORIGIN + "**", serve)
-                    ff = None
-                    try:
-                        page.goto(ORIGIN)
-                        page.evaluate("spec => window.stage.load(spec)", _with_urls(spec, files))
-                        qa = None
-                        if spec.get("timeline"):               # আঁকার আগে মাপ; ব্যর্থ হলে দৃশ্য বাতিল
-                            qa = animation_checks.check([page.evaluate("k => window.stage.probe(k)", k)
-                                                         for k in animation_checks.sample_frames(spec["frames"])], spec["timeline"])
-                            if animation_checks.failed(qa):
-                                only_recipe = all(i.startswith(("attach", "effects")) for i in qa["issues"])
-                                if strict() and not only_recipe:
-                                    raise animation_checks.ActionError(paths.index(out), qa["issues"])
-                                print("অ্যানিমেশন QA সতর্কতা:", qa["issues"][:3])
-                        with open(out + ".json", "w", encoding="utf-8") as f:
-                            json.dump({"lead": spec.get("lead", 0), "qa": qa}, f, ensure_ascii=False)
-                        ff = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "image2pipe", "-framerate", str(FPS), "-i", "-",
-                                               "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p", "-r", str(FPS),
-                                               "-f", "mp4", out + ".part"], stdin=subprocess.PIPE, stderr=subprocess.PIPE)
-                        for k in range(spec["frames"]):
-                            data = page.evaluate("k => window.stage.frame(k)", k)
-                            ff.stdin.write(base64.b64decode(data.split(",", 1)[1]))
-                        ff.stdin.close()
-                        code = ff.wait()
-                        err = (ff.stderr.read() or b"").decode("utf-8", "replace").strip()
-                        if code != 0:
-                            raise RuntimeError(f"ffmpeg exit {code}: {err[-500:]}")
-                        os.replace(out + ".part", out)
-                        print(f"দৃশ্য {os.path.basename(out)}: {spec['frames']} ফ্রেম, {time.time() - started:.0f}s")
-                    except animation_checks.ActionError:       # পরিচালক/পরিকল্পক শুধরাবে; এখানে গিলে ফেলা নয়
-                        raise
-                    except Exception as e:
-                        detail = "; ".join(errors[-3:])
-                        print("দৃশ্য শ্যুট ব্যর্থ:", type(e).__name__, str(e)[:400], detail)
-                        with open(out + ".error.json", "w", encoding="utf-8") as ef:
-                            json.dump({"error": type(e).__name__, "message": str(e), "page_errors": errors}, ef, ensure_ascii=False, indent=2)
-                        if ff:
-                            ff.kill()
-                    finally:
+        with _Browser() as studio:
+            budget, began = float(E("RENDER_BUDGET_MIN") or 80) * 60, time.time()
+            for spec, out, qa in todo:
+                if time.time() - began > budget:               # যা হয়েছে থাকে; পরের রানে বাকিটা
+                    raise RuntimeError("রেন্ডারের সময়-সীমা শেষ")
+                started, errors, ff, page = time.time(), [], None, None
+                try:
+                    page = studio.page(spec, errors)
+                    with open(out + ".json", "w", encoding="utf-8") as f:
+                        json.dump({"lead": spec.get("lead", 0), "qa": qa}, f, ensure_ascii=False)
+                    ff = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "image2pipe", "-framerate", str(FPS), "-i", "-",
+                                           "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p", "-r", str(FPS),
+                                           "-f", "mp4", out + ".part"], stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+                    for k in range(spec["frames"]):
+                        data = page.evaluate("k => window.stage.frame(k)", k)
+                        ff.stdin.write(base64.b64decode(data.split(",", 1)[1]))
+                    ff.stdin.close()
+                    code = ff.wait()
+                    err = (ff.stderr.read() or b"").decode("utf-8", "replace").strip()
+                    if code != 0:
+                        raise RuntimeError(f"ffmpeg exit {code}: {err[-500:]}")
+                    os.replace(out + ".part", out)
+                    print(f"দৃশ্য {os.path.basename(out)}: {spec['frames']} ফ্রেম, {time.time() - started:.0f}s")
+                except Exception as e:
+                    print("দৃশ্য শ্যুট ব্যর্থ:", type(e).__name__, str(e)[:400], "; ".join(errors[-3:]))
+                    with open(out + ".error.json", "w", encoding="utf-8") as ef:
+                        json.dump({"error": type(e).__name__, "message": str(e), "page_errors": errors}, ef, ensure_ascii=False, indent=2)
+                    if ff:
+                        ff.kill()
+                finally:
+                    if page:
                         page.close()
-            finally:
-                browser.close()
     return {"clips": paths, "tries": s["tries"] + 1}
 
 def verify(s):

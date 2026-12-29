@@ -41,8 +41,8 @@ def review(recipe, task):
     folder = tempfile.mkdtemp()
     _, state = demo_scene.run(folder, render=True, cases={name: demo_scene.case(recipe)})[0]
     clip = state["clips"][0]
-    if not os.path.exists(clip):
-        return False, "রেন্ডার বা মাপের যাচাই ব্যর্থ"
+    if state.get("dropped") or not os.path.exists(clip):
+        return False, f"রেন্ডার বা মাপের যাচাই ব্যর্থ {[why for _, why in state.get('dropped') or []][:2]}"
     res = _llm(f"These are frames in order from a cartoon. Can a viewer tell the character is doing this: {task}? "
                'Return JSON {"understood": true|false, "problem": short}.',
                parts=[image_part(p) for p in frames(clip, folder)], model=vision_model())

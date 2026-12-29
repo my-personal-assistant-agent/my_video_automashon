@@ -603,7 +603,7 @@ return { rig: R, root, nodes, mouth, lids };
         plant = { key: d + g.step, x: (a.root.x + fx * a.root.scale.x - bg.x) / bg.width };
       }
       return { id: a.id, actions: st.active, view: a.viewName, plant, limbs: a.rig.limbs, u: st.u, v: st.v, x: a.root.x, y: a.root.y, h: sc.h, action: st.action, alpha: st.alpha, speaking: a.speaking && st.speaking,
-               foot_gap: (a.root.y - sc.base_y) / sc.h, walk: st.walk, sit: st.sit, hand_err,
+               foot_gap: (a.root.y + sc.hop - sc.base_y) / sc.h /* ইচ্ছাকৃত লাফ (অবাক/খুশি) ভুল নয় */, walk: st.walk, sit: st.sit, hand_err,
                blocked: st.walk > .5 && V22.collision.blocked(st.u, st.v, TL.obstacles) };
     }) };
   }
@@ -756,7 +756,7 @@ return { rig: R, root, nodes, mouth, lids };
         const z = door ? V22.depth(TL.object(door, t).v, 1) : V22.depth(st.v, 5);
         a.root.zIndex = z; a.shadow.zIndex = z - 1;
         a.root.alpha = a.shadow.alpha = st.alpha;
-        a.state = st; a.screen = { x: a.root.x, y: a.root.y, s, h: hpx, base_y };
+        a.state = st; a.screen = { x: a.root.x, y: a.root.y, s, h: hpx, base_y, hop };
       }
     }
     if (TL) {

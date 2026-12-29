@@ -84,3 +84,7 @@ learning_pipeline/      আলাদা learning producer: retention + versioned
 - সব এসেট HF dataset-এর `assets/` থেকে; নতুন ফাইল দিলে পরের রানেই ব্যবহার হয়। ফাইল বানানোর নিয়ম: `ASSET_RULES.md`।
 - `behaviors/`: registry (স্ক্যান), library (যাচাই), scheduler (অংশ-লক, sequence), export (এজেন্টের চরিত্র → pending)।
 - HF ছাড়া পরীক্ষা: `ASSET_ROOT=/path/assets` (HF-এর `assets/` ফোল্ডারের মতো সাজানো)।
+
+## v41: আগে প্ল্যান, পরে আঁকা
+- সব দৃশ্যের ধাপ ([1] → [2] → [3]) আঁকার আগেই চূড়ান্ত ও যাচাই হয়; লগে ও `job/scene_plan.txt`-এ লেখা থাকে।
+- যে কাজটা চলে না শুধু সেটা কারণসহ বাদ যায়, রান থামে না। আঁকার ধাপ শুধু প্ল্যান চালায়।
