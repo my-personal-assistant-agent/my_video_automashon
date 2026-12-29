@@ -8,6 +8,7 @@ import os, sys, json, time, uuid, shutil, random
 from typing import TypedDict
 import design, judge, compliance, agent, natok, assets
 import job as p
+from qa import render_checks
 from tools import audio_tools as voice
 import asset_processing, video_shuter, video_render
 import writer, scene_planner, provenance, memory
