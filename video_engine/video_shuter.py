@@ -2,7 +2,7 @@
 
 direct (_llm: প্রতি দৃশ্যের ভঙ্গি/ইফেক্ট) → timeline → shoot (Chromium + PixiJS → ffmpeg) → verify ─(বাদ পড়লে আবার)→ shoot
 """
-import os, copy, json, math, time, base64, hashlib, subprocess
+import os, copy, json, math, time, base64, hashlib, subprocess, traceback
 from typing import TypedDict
 import numpy as np
 import requests
@@ -140,6 +140,18 @@ def actor_info(a):
 def strict():
     return E("STRICT_ACTIONS") != "0"
 
+def _fraction(value, low, high, default, what):
+    """পরিবেশের মাপ ভুল (যেমন data-person="0") হলে রান না থামিয়ে ঠিক মান"""
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        v = 0.0
+    if low <= v <= high:
+        return v
+    fixed = default if not v > 0 else min(max(v, low), high)
+    print(f"সতর্কতা: পরিবেশের {what}={value} ভুল, {fixed} ধরা হলো")
+    return fixed
+
 def scene_spec(s, i):
     plan, man, sc = s["plan"], s["manifest"], s["plan"]["scenes"][i]
     env = envelope(s["auds"][i])
@@ -181,7 +193,7 @@ def scene_spec(s, i):
             props.append(item)
     time_ = sc.get("time") or bg["time"]
     tint = 0xffffff if time_ == bg["time"] else {"dusk": 0xffdcc8, "night": 0x8ca0ff}.get(time_, 0xffffff)
-    return {"frames": max(int(round(total * FPS)), 2), "bg": bg["image"], "scenery": bg.get("scenery") or [], "night": time_ == "night", "ground": bg["ground_y"], "person": bg["person_height"],
+    return {"frames": max(int(round(total * FPS)), 2), "bg": bg["image"], "scenery": bg.get("scenery") or [], "night": time_ == "night", "ground": _fraction(bg["ground_y"], .45, .97, .82, f"ground ({sc['bg_key']})"), "person": _fraction(bg["person_height"], .12, .8, .38, f"person ({sc['bg_key']})"),
             "tint": tint, "angle": angle, "camera": sc.get("camera") or "zoom_in", "emotion": emo_raw, "actors": actors, "props": props,
             "env": env, "speech": len(env) / ANIM_FPS, "words": sc["narration_bn"].split(), "emphasis": sc.get("emphasis", []),
             "bubble": sc.get("bubble") if isinstance(sc.get("bubble"), dict) else None,
@@ -193,7 +205,13 @@ def _attempt(s, i, base, world, actions, probe):
     plan = s["plan"]
     sc = {**plan["scenes"][i], "actions": actions}
     spec, after = copy.deepcopy(base), copy.deepcopy(world)
-    errors, qa = add_timeline(plan, sc, spec, after), None
+    qa = None
+    try:
+        errors = add_timeline(plan, sc, spec, after)
+    except Exception as e:                                      # একটা দৃশ্যের হিসাব ভাঙলে পুরো রান থামে না
+        traceback.print_exc()
+        errors, after = [f"timeline: {type(e).__name__}: {e}"], copy.deepcopy(world)
+        spec.pop("timeline", None)
     if not errors and spec.get("timeline"):
         qa = probe(spec)
         if qa and animation_checks.failed(qa):

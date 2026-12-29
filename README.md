@@ -1,10 +1,11 @@
-# বাংলা শর্টস ভিডিও ইঞ্জিন (v24)
+# বাংলা শর্টস ভিডিও ইঞ্জিন (v42)
 
 একটাই ভিডিও ব্যবস্থা: ছবির চরিত্র/ব্যাকগ্রাউন্ড → PixiJS অ্যানিমেশন → mp4। সব এজেন্ট LangGraph `StateGraph` (ReAct নয়)।
 
 ```
 video_engine/
   director_graph.py     পরিচালক গ্রাফ (প্রবেশপথ)
+  behaviors/            HF assets স্ক্যান, action/effect যাচাই, অংশ-লক, এজেন্টের চরিত্র → pending
   asset_processing.py   গ্রাফ: source → cut_background → crop_resize → pose → segment → rig → sprite_sheet → export
   video_shuter.py       গ্রাফ: direct → timeline → shoot → verify
   data_manager.py       learning workflow-এর data storage helper
@@ -39,7 +40,7 @@ learning_pipeline/      আলাদা learning producer: retention + versioned
 - Groq key-এ প্রতি মিনিটে টোকেন-সীমাও ধরা হয় (`GROK_TPM`), তাই এক অনুরোধের ইনপুট তখন ৫৫০০-এর মতো।
 
 ## অন্যান্য
-- নিজের ছবি: `video_engine/assets/characters|backgrounds|props/`
+- নিজের এসেট: HF dataset-এর `assets/` (নিচে "এসেট" অংশ)
 - নাটক: `natok/`, স্কিল: `skill/` (HF dataset)
 - পুরনো embedded learning modules compatibility-এর জন্য রাখা আছে; schedule চালু হয় শুধু `learning_pipeline/` থেকে।
 
@@ -51,9 +52,8 @@ learning_pipeline/      আলাদা learning producer: retention + versioned
 - ছবির উৎস/লাইসেন্স: HF `data/assets/`; ভিডিও যাচাই: job/qa_report.json
 - পরীক্ষা: `cd video_engine && python -m unittest discover -s tests -t .`
 
-## v24
-- puppet.py: নতুন চরিত্র কোডে আঁকা হয় (সামনে, পাশে, পেছনে)। ভাণ্ডারে নিজের ছবি থাকলে সেটাই ব্যবহার হয় (শুধু সামনের দিক)।
-- কড়া QA: action বাদ পড়া, অসম্পূর্ণ অবস্থা, পা পিছলানো, পথ না পাওয়া, আসবাব ভেদ → পরিকল্পক শুধরে আবার; তারপরও ব্যর্থ হলে ভিডিও বাতিল।
+## চরিত্র
+- নিজের SVG চরিত্র থাকলে গল্পের চরিত্রে তারাই অভিনয় করে; না থাকলে puppet.py আঁকে এবং `assets/pending/characters/`-এ রাখে।
 
 ## v26: এক্সপ্লেইন ভিডিও
 - ডিফল্ট `VIDEO_STYLE=explainer`: `explainer/writer.py` (বিষয় → সার্চ → স্ক্রিপ্ট → যাচাই) → `explainer/stage.js` (১২টা লেআউট × ঢোকার ধরন × নড়াচড়া × ইমোজি)।
@@ -63,10 +63,9 @@ learning_pipeline/      আলাদা learning producer: retention + versioned
 ## v27: এজেন্টের নিজের অ্যানিমেশন
 `explainer/animator.py`: বর্ণনা → কোড (`explainer/kit.js`-এর সরঞ্জাম দিয়ে) → চালিয়ে যাচাই → ছবি দেখে নম্বর → শুধরানো। পাস না করলে সাধারণ লেআউট। পাস করা কোড `animation_library/`-তে জমে (GitHub cache)।
 
-## v29: SVG চরিত্র ও রেসিপি
+## কাজ (action) ও রেসিপি
 - `.env`-এ `VIDEO_STYLE=natok` না দিলে চরিত্রের ইঞ্জিন চলে না।
-- চরিত্র: `video_engine/assets/characters/<নাম>/front.svg, side.svg, back.svg` (গঠন `svg_puppet.py`-তে লেখা)। নমুনা: `rahim`, `goat`।
-- কাজ: `animation/recipes/*.json` (eat, goat_pull, fishing, welding)। রেসিপি শুধু ডেটা।
+- রেপোর মূল রেসিপি: `animation/recipes/*.json`; HF `assets/actions/`-এ একই নাম থাকলে সেটাই চলে।
 - নতুন রেসিপি: `python recipe_lab.py "কাজের বর্ণনা"` → HF `assets/pending/actions/` → দেখে `assets/actions/`-এ সরান।
 - যে কাজের রেসিপি নেই তার তালিকা: `animation/missing.json`।
 - রেন্ডার পরীক্ষা (LLM ছাড়া): `python -m tests.demo_scene /tmp/demo`
@@ -80,11 +79,34 @@ learning_pipeline/      আলাদা learning producer: retention + versioned
 - `data/own/analytics.json`-এ জমা হয়, সারাংশ Telegram-এ আসে। সেখান থেকে সার্চ-প্রশ্ন বানিয়ে অন্যদের ভালো রিল দেখা হয়।
 - Google Cloud-এ YouTube Data API, YouTube Analytics API ও YouTube Reporting API চালু থাকতে হবে।
 
-## v40: Unified Behavior System
-- সব এসেট HF dataset-এর `assets/` থেকে; নতুন ফাইল দিলে পরের রানেই ব্যবহার হয়। ফাইল বানানোর নিয়ম: `ASSET_RULES.md`।
-- `behaviors/`: registry (স্ক্যান), library (যাচাই), scheduler (অংশ-লক, sequence), export (এজেন্টের চরিত্র → pending)।
-- HF ছাড়া পরীক্ষা: `ASSET_ROOT=/path/assets` (HF-এর `assets/` ফোল্ডারের মতো সাজানো)।
+## এসেট (ডেটাবেস = HF dataset)
+| ফোল্ডার | কী থাকে |
+|---|---|
+| `assets/characters/<নাম>.svg` | মানুষ/রোবট: সব দিক + নিজস্ব action ও effect এক ফাইলে |
+| `assets/animal/<নাম>.svg` | পশু ও পাখি (`goat.svg`, `goat_2.svg`) |
+| `assets/props/` | গাছ ও অন্য জিনিস |
+| `assets/scenes/` | পরিবেশ |
+| `assets/actions/`, `assets/effects/` | সবার জন্য কাজ ও ইফেক্ট (JSON) |
+| `assets/pending/...` | এজেন্টের তৈরি; উপরের ফোল্ডারে সরালে স্থায়ী |
 
-## v41: আগে প্ল্যান, পরে আঁকা
-- সব দৃশ্যের ধাপ ([1] → [2] → [3]) আঁকার আগেই চূড়ান্ত ও যাচাই হয়; লগে ও `job/scene_plan.txt`-এ লেখা থাকে।
-- যে কাজটা চলে না শুধু সেটা কারণসহ বাদ যায়, রান থামে না। আঁকার ধাপ শুধু প্ল্যান চালায়।
+- নতুন ফাইল দিলে পরের রানেই ব্যবহার হয়। বানানোর পুরো নিয়ম: `ASSET_RULES.md`।
+- HF ছাড়া পরীক্ষা: `ASSET_ROOT=/path/assets`।
+
+## রান যেভাবে চলে: আগে প্ল্যান, পরে আঁকা
+1. প্রতিটি দৃশ্য আঁকার আগেই বানিয়ে যাচাই হয়; ভুল থাকলে LLM একবার শুধরায় (`STRICT_ACTIONS=0` দিলে এই ধাপ নেই)।
+2. তাতেও না হলে শুধু ভাঙা কাজটা কারণসহ বাদ যায়।
+3. ধাপগুলো ([1] → [2] → [3]) লগে ও `job/scene_plan.txt`-এ লেখা হয়, তারপর শুধু আঁকা হয়।
+
+## লগ পড়া
+| লগে লেখা | মানে | করণীয় |
+|---|---|---|
+| `বাদ: ... কারণ:` | ওই কাজটা ভিডিওতে নেই, রান চলছে | কারণ দেখে ফাইল/গল্প ঠিক করুন |
+| `action বাদ: <নাম> [...]` | HF-এর ওই action ফাইলের গঠন ভুল | `ASSET_RULES.md` মিলিয়ে ফাইল ঠিক করুন |
+| `রেসিপি নেই, বাদ` | পরিকল্পক এমন কাজ চেয়েছে যা নেই | চাইলে `recipe_lab.py` দিয়ে বানান |
+| `পরিবেশের ... ভুল` | SVG-র `data-ground`/`data-person` সীমার বাইরে | ফাইলে ঠিক করুন; রান নিজে স্বাভাবিক মান নেয় |
+| `⚠️ একটা কাজ ৩ বার চেষ্টার পরও শেষ হয়নি` | আগের ভিডিওর কাজটি বাতিল হয়েছে | আগের লগের ত্রুটি দেখুন |
+
+## পরিবর্তন
+- v42: পরিবেশের ভুল মাপে (`data-person="0"`) রান থামা বন্ধ; একটা দৃশ্যের হিসাব ভাঙলেও রান চলে; সবার-জন্য পশু-পাখির action-এ `neck`, `body`, `wing` নাড়ানো যায়; থামলে লগে পুরো traceback।
+- v41: আগে প্ল্যান, পরে আঁকা; ইচ্ছাকৃত লাফকে ভুল ধরা বন্ধ।
+- v40: Unified Behavior System, HF `assets/` থেকে সব এসেট।

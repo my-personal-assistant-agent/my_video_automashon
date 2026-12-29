@@ -43,6 +43,11 @@ def _types():
     with open(os.path.join(os.path.dirname(FOLDER), "..", "interaction", "interaction_points.json"), encoding="utf-8") as f:
         return json.load(f)
 
+_HUMAN = tuple(f"{n}_{d}" for n in ("uarm", "farm", "hand", "thigh", "shin", "foot") for d in "lr") + ("head", "torso", "skirt")
+_QUAD = ("body", "neck", "head", "tail", "leg_fl", "leg_fr", "leg_bl", "leg_br")
+_BIRD = ("body", "head", "tail", "leg_l", "leg_r", "wing_l", "wing_r")
+RIG_PARTS = {"human": _HUMAN, "quadruped": _QUAD, "bird": _BIRD, "any": _HUMAN + _QUAD + _BIRD}
+
 def validate(r, types, parts=None, anchors=None):
     """parts/anchors: built-in action হলে ওই চরিত্রের নিজের অংশ ও anchor-এর নাম"""
     if not isinstance(r, dict) or not str(r.get("name", "")).replace("_", "").isalnum():
@@ -57,9 +62,11 @@ def validate(r, types, parts=None, anchors=None):
     if target and target != "cloth" and target not in types:
         errors.append(f"অজানা target {target}")
 
-    def point(ref):
+    def point(ref, part_step=False):
         role, _, name = str(ref).partition(".")
         if role == "actor":
+            if part_step and name in RIG_PARTS[actor]:           # দেখানো/ঘোরানো/সরানোয় রিগের নিজস্ব অংশ (neck, body...)
+                return True
             return name in ACTOR_POINTS[actor] or name in (anchors or ()) or name in (parts or ())
         if role == "tool":
             return bool(tool) and name in types.get(tool, {}).get("points", {})
@@ -78,12 +85,12 @@ def validate(r, types, parts=None, anchors=None):
                 walk(s["together"], depth + 1); continue
             do = s.get("do")
             if do not in STEPS:
-                errors.append(f"অজানা do: {do}"); continue
+                errors.append(f"অজানা do: {do} — ধাপ: {str(s)[:150]}"); continue
             t = s.get("time")
             if t is not None and not (isinstance(t, (int, float)) and 0 < t <= 6):
                 errors.append(f"{do}: সময় ০-৬ সেকেন্ডের হতে হবে")
             for key in ("part", "to", "at", "from"):
-                if key in s and not point(s[key]):
+                if key in s and not point(s[key], key == "part" and do in PART_STEPS):
                     errors.append(f"{do}: অঙ্গ/বিন্দু নেই '{s[key]}'")
             if do == "repeat":
                 walk(s.get("steps"), depth + 1)
@@ -97,7 +104,7 @@ def validate(r, types, parts=None, anchors=None):
             elif do == "pose":
                 a = s.get("angles")
                 if not isinstance(a, dict) or any(k not in ANGLES or not isinstance(v, (int, float)) or abs(v) > 2.5 for k, v in a.items()):
-                    errors.append("pose: angles ভুল")
+                    errors.append(f"pose: angles ভুল — {str(a)[:120]} (জোড়া: {', '.join(ANGLES)}; মান -2.5..2.5)")
             elif do in PART_STEPS:
                 role, _, name = str(s.get("part")).partition(".")
                 if role != "actor" or not name:
@@ -113,7 +120,7 @@ def validate(r, types, parts=None, anchors=None):
             elif do == "effect" and not (isinstance(s.get("name"), str) and s.get("at")):
                 errors.append("effect: name ও at চাই")
             elif do == "face" and s.get("face") not in FACES:
-                errors.append(f"face: অজানা {s.get('face')}")
+                errors.append(f"face: অজানা {s.get('face')} — ধাপ: {str(s)[:150]}")
             elif do in EFFECTS and not s.get("at"):
                 errors.append(f"{do}: at চাই")
             if do == "particles" and s.get("type") not in PARTICLES:

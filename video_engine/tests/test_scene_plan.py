@@ -2,6 +2,9 @@
 import unittest
 from unittest import mock
 import video_shuter as vs
+import xml.etree.ElementTree as ET
+import scenery
+from animation import recipes as rc
 
 class PlanTests(unittest.TestCase):
     def plan(self, actions, judge):
@@ -20,6 +23,15 @@ class PlanTests(unittest.TestCase):
     def test_broken_stage_is_reported(self):
         with self.assertRaises(RuntimeError):
             self.plan([{"type": "wave"}, {"type": "speak"}], lambda t: "rig: মাপা যায়নি KeyError")
+
+    def test_zero_person_height_is_repaired(self):
+        self.assertEqual(vs._fraction(0, .12, .8, .38, "person"), .38)
+        self.assertEqual(vs._fraction(.5, .12, .8, .38, "person"), .5)
+        self.assertEqual(scenery._meta(ET.fromstring('<svg data-person="0"/>'), "data-person", .1, .8, .38), .38)
+
+    def test_universal_animal_action_may_move_its_rig_parts(self):
+        action = {"name": "butt", "roles": {"actor": "quadruped"}, "steps": [{"do": "rotate", "part": "actor.neck", "angle": .5, "time": .4}]}
+        self.assertEqual(rc.validate(action, {}), [])
 
 if __name__ == "__main__":
     unittest.main()

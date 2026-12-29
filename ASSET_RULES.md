@@ -86,6 +86,10 @@ assets/
 ```
 `roles.actor`: human | quadruped | bird | any
 
+`show/hide/rotate/scale/shift`-এ রিগের নিজস্ব অংশ নেওয়া যায়: quadruped (`body, neck, head, tail, leg_fl…`), bird (`body, head, tail, leg_l, leg_r, wing_l, wing_r`), human (`head, torso, uarm_l…`)। যে চরিত্রে অংশটা নেই তার জন্য কাজটা বাদ যায়।
+
+`pose`-এর `angles` শুধু `uarm_l/r, farm_l/r, thigh_l/r, shin_l/r`, মান -2.5 থেকে 2.5। `face`-এর ধাপ: `{"do": "face", "face": "mouth_a", "time": 0.3}`। প্রতিটি ধাপে `do` থাকতে হবে (`together` ছাড়া)।
+
 | do | কী করে |
 |---|---|
 | `show`, `hide` | `part` দেখানো বা লুকানো |
@@ -142,7 +146,7 @@ assets/
 
 ## ৮. পরিবেশ: `scenes/<নাম>.svg`
 
-- `viewBox="0 0 1242 2208"`, `data-ground="0.84"`, `data-person="0.38"`, `data-tags="village yard tree"`
+- `viewBox="0 0 1242 2208"`, `data-ground="0.84"` (0.5–0.97), `data-person="0.38"` (0.1–0.8, কখনো ০ নয়), `data-tags="village yard tree"`
 - `data-anim`: sway bob pulse spin blink fall drift · `data-react`: shake bend hop ripple glow flee
 - ঐচ্ছিক: `data-front="1"`, `data-when="night"`
 - শুধু আকৃতি ও gradient; text, image, link চলবে না।

@@ -153,6 +153,17 @@ def _split(path):
         groups.append((still, {}))
     return root, shared, groups
 
+def _meta(root, key, low, high, default):
+    """data-ground / data-person সীমার বাইরে বা ভাঙা হলে স্বাভাবিক মান"""
+    try:
+        v = float(root.get(key, default))
+    except ValueError:
+        v = None
+    if v is not None and low <= v <= high:
+        return v
+    print(f"পরিবেশ SVG-র {key}={root.get(key)} ভুল ({low}-{high} হওয়ার কথা), {default} ধরা হলো")
+    return default
+
 def render(path, folder, width, height):
     """SVG → স্থির ভিত্তি-ছবি + আলাদা স্তরের PNG ও তাদের নড়ার তথ্য (ব্যাকগ্রাউন্ডের পিক্সেল মাপে)"""
     from playwright.sync_api import sync_playwright
@@ -164,8 +175,8 @@ def render(path, folder, width, height):
     ox, oy = (width - w * k) / 2, height - h * k
     base = os.path.join(folder, f"scene_{key}.jpg")
     info = os.path.join(folder, f"scene_{key}.json")
-    meta = {"ground_y": (float(root.get("data-ground", .84)) * h * k + oy) / height,
-            "person_height": float(root.get("data-person", .38)) * h * k / height}
+    meta = {"ground_y": (_meta(root, "data-ground", .5, .97, .84) * h * k + oy) / height,
+            "person_height": _meta(root, "data-person", .1, .8, .38) * h * k / height}
     if os.path.exists(info) and os.path.exists(base):
         with open(info, encoding="utf-8") as f:
             return json.load(f)

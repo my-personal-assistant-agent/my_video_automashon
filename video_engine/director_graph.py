@@ -356,6 +356,7 @@ def main():
             raise RuntimeError("Learning আলাদা workflow-এ চলে; production workflow-এ MODE=research নিষিদ্ধ")
         run_new()
     except Exception as e:
+        import traceback; traceback.print_exc()          # পরের লগে ঠিক কোন লাইনে ভাঙল তা দেখা যাবে
         notify(f"❌ গ্রাফ থেমেছে, পরের রানে এখান থেকে শুরু হবে: {safe(e)}")
         failed = True
     if failed:
