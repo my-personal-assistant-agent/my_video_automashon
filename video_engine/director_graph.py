@@ -6,6 +6,7 @@
 """
 import os, sys, json, time, uuid, shutil, random
 from typing import TypedDict
+from qa import render_checks
 import design, judge, compliance, agent, natok, assets
 import job as p
 from tools import audio_tools as voice
