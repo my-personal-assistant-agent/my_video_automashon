@@ -11,7 +11,7 @@ if ENGINE not in sys.path:
 import data_manager
 import researcher
 import analyst
-from learning import loop, strategy
+from learning import loop, strategy, profile
 from tools import hf_tools
 from .publish import publish
 from .retention import prune_cache
@@ -41,6 +41,7 @@ def main() -> int:
         loop.run()
         analyst.run()
         update_scoreboard()
+        profile.update()
         prune_cache(data_manager.CACHE)
         manifest = publish(data_manager, hf_tools, data_manager.CACHE)
         data_manager.push()

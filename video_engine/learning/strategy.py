@@ -176,7 +176,8 @@ def guide(pick):
     if not pick:
         return ""
     return (f"Creative strategy for today (learned from viral videos; owner notes override it): hook type {pick.get('hook_type')}, "
-            f"angle {pick.get('angle')}" + ("." if long_target() else f", length {LENGTH_GUIDE[pick['length']]}."))
+            f"angle {pick.get('angle')}" + ("." if long_target() else f", length {LENGTH_GUIDE[pick['length']]}.")
+            + (" " + pick["writer_profile"] if pick.get("writer_profile") else ""))
 
 def script_problem(lines):
     """রেন্ডারের আগে বিনা খরচে মান যাচাই। সমস্যা থাকলে ইংরেজি বিবরণ, নইলে খালি"""

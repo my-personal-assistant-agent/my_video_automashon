@@ -111,3 +111,5 @@ behaviors/registry.py
 behaviors/library.py
 behaviors/scheduler.py
 behaviors/export.py
+learning/profile.py
+render_checks.py

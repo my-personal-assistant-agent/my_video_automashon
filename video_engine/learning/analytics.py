@@ -30,6 +30,10 @@ def youtube(vid):
             metrics="views", dimensions="country", sort="-views", maxResults=5,
             filters=f"video=={vid}").execute()
         out["top_countries"] = geo.get("rows", [])
+        curve = build("youtubeAnalytics", "v2", credentials=creds, cache_discovery=False).reports().query(
+            ids="channel==MINE", startDate="2026-01-01", endDate=datetime.date.today().isoformat(),
+            metrics="audienceWatchRatio", dimensions="elapsedVideoTimeRatio", filters=f"video=={vid}").execute()
+        out["retention_curve"] = curve.get("rows", [])
     except Exception as e:
         out["watch_time_error"] = safe(e)
     return out
@@ -61,6 +65,9 @@ def run():
                 stats[platform] = FETCH[platform](vid)
             except Exception as e:
                 stats[platform] = {"error": safe(e)}
+        curve = (stats.get("YouTube") or {}).pop("retention_curve", None)      # রিপোর্টের প্রম্পটে যায় না
+        if curve:
+            rec["retention_curve"] = curve
         rec["stats"] = stats
         rec["checked_at"] = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())
         store.put(name, rec)

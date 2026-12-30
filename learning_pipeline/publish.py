@@ -16,7 +16,7 @@ def publish(dm, store, cache: str) -> dict:
         "created_at": version,
         "status": "last-known-good",
         "producer": "learning_pipeline",
-        "sources": ["data/analysis/brief.json", "knowledge/playbook.json", "skills/"],
+        "sources": ["data/analysis/brief.json", "knowledge/playbook.json", "knowledge/writer_profile.json", "knowledge/visual_profile.json", "skills/"],
         "quality": {"brief_present": bool(brief), "playbook_present": bool(playbook)},
     }
     if store.enabled():

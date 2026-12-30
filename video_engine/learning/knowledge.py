@@ -129,6 +129,21 @@ LESSON = """Return JSON:
  visuals: {footage_per_situation, cut_every_seconds, style, caption_style},
  audience_guess: {language, likely_region, why},
  comment_insight: one line based on the comments given,
+cast: voice types on screen joined by + (child|elder|female|male), or empty,
+conflict: one of food|money|competition|fear|other,
+pace: one of fast|medium|slow (under 4 s per shot is fast, over 6 s is slow),
+first3s: one of action|question|surprise|danger|face_closeup|other,
+shot_angle: one of wide|medium|close (the most used),
+camera: one of zoom_in|zoom_out|pan_left|pan_right|tilt_up|tilt_down|static,
+transition: one of cut|flash|blur|fade,
+movement: one of still|some|busy,
+places: one of one|few|many,
+music_mood: one of tense|happy|sad|calm|funny,
+sfx_density: one of none|sparse|dense,
+cut_style: one of on_action|reaction|zoom|hard_cut|long_take|other,
+text_style: one of caption_only|speech_bubble|word_by_word|big_headline|other,
+sound_hit: one of on_hook|on_twist|on_action|none|other,
+stop_reason: one of curiosity|emotion|humor|conflict|visual_surprise|other,
  why_it_works, weaknesses: [], reusable_rules: [3-5 imperative rules], novelty_ideas: [2 fresh variations]}
 Describe WHY it works as reusable craft. Never retell or copy the script."""
 

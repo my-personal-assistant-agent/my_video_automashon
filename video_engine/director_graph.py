@@ -8,13 +8,12 @@ import os, sys, json, time, uuid, shutil, random
 from typing import TypedDict
 import design, judge, compliance, agent, natok, assets
 import job as p
-from qa import render_checks
 from tools import audio_tools as voice
 import asset_processing, video_shuter, video_render
 import writer, scene_planner, provenance, memory
-import frame
+import frame, render_checks
 from explainer import writer as explainer_writer, render as explainer_render, animator
-from learning import skills
+from learning import skills, profile
 from job import duration
 from tools import hf_tools as store
 from learning import knowledge
@@ -83,6 +82,9 @@ def ingest(s):
              "analyst_brief": store.safe_get("knowledge/brief.json", {}) if store.enabled() else {}}
     board = store.safe_get("knowledge/scoreboard.json", {}) if store.enabled() else {}
     extra["creative_strategy"] = strategy.choose(board, fps)
+    if store.enabled():
+        extra["creative_strategy"]["writer_profile"] = " ".join(filter(None, (
+            profile.load(store, profile.FILE, "writer"), profile.load(store, profile.VISUAL_FILE, "visual"))))
     print("আজকের কৌশল:", extra["creative_strategy"])
     return {"titles": titles, "report": report, "fingerprints": fps, "directives": directives,
             "extra": extra, "attempt": 0, "versions": [], "natok": nat or {}}
@@ -156,6 +158,7 @@ def render(s):
     if s["plan"].get("format") == "explainer":
         return explain_render(s)
     if "objects" not in s["plan"]:                         # কে কী করবে: একবারই
+        s["plan"]["visual_profile"] = profile.load(store, profile.VISUAL_FILE, "visual")
         s["plan"] = scene_planner.plan_actions(s["plan"])
     if E("VOICE_MODE", "narrator").lower() == "narrator":
         s["plan"]["voice_mode"] = "narrator"
@@ -289,6 +292,7 @@ def remember(s):
             "plan": plan["scenes"], "brief": plan.get("brief"), "experiment": plan.get("experiment", ""),
             "description": plan.get("description"), "posted_at": stamp, "review": [v["total"] for v in s["versions"]],
             "judge": {"total": best["total"], "scores": best["verdict"]["scores"], "attempts": s["attempt"]},
+            "features": profile.features(plan, duration(best["video"])),
             "fingerprint": fingerprint(plan), "music": music, "ambience": ambience, "checks": s.get("checks"),
             "ids": s.get("upload", {}).get("ids", {})})
     if plan.get("natok") and outcome in ("uploaded", "partial", "held"):

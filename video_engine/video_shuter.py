@@ -80,7 +80,7 @@ def direct(s):
         try:
             res = _llm('You direct a 2D cartoon. For each line pick one actor gesture and one light screen effect; use "none" often. '
                        f'Gestures: {GESTURES}. Effects: {EFFECTS}. Return JSON {{"scenes": [{{"i": 0, "gesture": "none", "effect": "none"}}]}}. '
-                       f'Lines: {json.dumps(rows, ensure_ascii=False)}')
+                       f'{s["plan"].get("visual_profile", "")} Lines: {json.dumps(rows, ensure_ascii=False)}')
             for r in res.get("scenes", []):
                 i = r.get("i")
                 if isinstance(i, int) and 0 <= i < len(keys):
