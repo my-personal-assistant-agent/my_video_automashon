@@ -2,14 +2,14 @@
    একক = চরিত্রের উচ্চতা (১০০০ একক), উৎস = তলার মাঝখান */
 ((root) => {
   const V = root.V22 = root.V22 || {};
-  const G = () => new PIXI.Graphics(), edge = { width: 8, color: 0x2a1a14 };
+  const G = () => new S2D.Graphics(), edge = { width: 8, color: 0x2a1a14 };
   // দরজার পাল্লার জ্যামিতি: open 0..1 → ০..১০০°; মুক্ত কিনার ভেতরে গেলে ছোট দেখায়
   V.doorLeaf = (w, h, open) => {
     const angle = open * Math.PI * 100 / 180, z = w * Math.sin(angle), k = 1600 / (1600 + z), eye = -700;
     return { angle, hinge: -w / 2, free: -w / 2 + w * Math.cos(angle) * k, freeTop: eye + (-h - eye) * k, freeBottom: eye * (1 - k) };
   };
   V.art = (type, size) => {
-    const w = size[0] * 1000, h = size[1] * 1000, back = new PIXI.Container(), front = new PIXI.Container();
+    const w = size[0] * 1000, h = size[1] * 1000, back = new S2D.Container(), front = new S2D.Container();
     if (type === "door") {
       // মাঝের স্তর: দেয়াল (দরজার জায়গা ফাঁকা), ভেতরের ঘর, চৌকাঠ
       const m = 210, top = h + 260;
@@ -18,7 +18,7 @@
       back.addChild(G().rect(-w / 2 - m, -top, m, top).rect(w / 2, -top, m, top).rect(-w / 2, -top, w, top - h).fill(0xc9a57c));
       back.addChild(G().rect(-w / 2 - m - 25, -top - 40, w + 2 * m + 50, 55).fill(0x8d4f3a).stroke(edge));
       back.addChild(G().rect(-w / 2 - 28, -h - 28, 28, h + 28).rect(w / 2, -h - 28, 28, h + 28).rect(-w / 2 - 28, -h - 28, w + 56, 28).fill(0x6b4428).stroke(edge));
-      const leaf = new PIXI.Container(), g = G();
+      const leaf = new S2D.Container(), g = G();
       leaf.addChild(g);
       const update = open => {                       // কবজা বাঁ কিনারে; পাল্লা ভেতরের দিকে ঘোরে (পার্সপেক্টিভসহ)
         const pts = V.doorLeaf(w, h, open);

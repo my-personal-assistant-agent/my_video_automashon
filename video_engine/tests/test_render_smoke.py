@@ -1,4 +1,4 @@
-"""আসল Chromium + PixiJS দিয়ে প্রতিটি রেসিপি রেন্ডার ও মাপা। চালাতে: RENDER_TEST=1 python -m unittest tests.test_render_smoke"""
+"""আসল Chromium + Remotion দিয়ে প্রতিটি রেসিপি রেন্ডার ও মাপা। চালাতে: RENDER_TEST=1 python -m unittest tests.test_render_smoke"""
 import os, json, tempfile, unittest
 
 @unittest.skipUnless(os.environ.get("RENDER_TEST") == "1", "RENDER_TEST=1 দিলে চলবে")

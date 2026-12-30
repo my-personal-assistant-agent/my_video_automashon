@@ -3,10 +3,10 @@
 source → cut_background (rembg) → crop_resize (Pillow) → pose → segment (OpenCV) → rig → sprite_sheet → export → END
                                                           ↑________│ (কাটা খারাপ হলে রিগ এজেন্ট একবার শুধরে নেয়)
 
-ফল: manifest (dict, job/processed/manifest.json) যা video_shuter.py PixiJS-এ চালায়।
+ফল: manifest (dict, job/processed/manifest.json) যা video_shuter.py মঞ্চে (Remotion) চালায়।
 - রিগ এজেন্ট (pose → segment): ছবি-মডেল জোড়ার বিন্দু খোঁজে, তারপর মাথা, ধড়, দুই হাত (বাহু, কনুই-নিচ, তালু), দুই পা (উরু, হাঁটু-নিচ, পাতা) আলাদা
 - শাড়ি/লুঙ্গিতে পা ঢাকা থাকলে নিচের অংশ এক টুকরো (skirt)। চোখ (পলক) ও মুখ (ঠোঁট) রিগে থাকে
-- sprite sheet: TexturePacker-এর JSON Hash গড়ন, PixiJS সরাসরি পড়ে
+- sprite sheet: TexturePacker-এর JSON Hash গড়ন, scene_graph.js সরাসরি পড়ে
 """
 import os, json, hashlib
 from typing import TypedDict

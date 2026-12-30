@@ -122,3 +122,12 @@ studio/render.py
 studio/timeline_page.py
 studio/tools.py
 studio/AGENT.md
+scene_graph.js
+remotion_render.py
+remotion/package.json
+remotion/render.mjs
+remotion/src/index.jsx
+motion_spec.py
+remotion/src/SceneGraph.jsx
+remotion/src/Captions.jsx
+remotion/src/Motion.jsx

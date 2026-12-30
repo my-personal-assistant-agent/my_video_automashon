@@ -1,25 +1,24 @@
-"""Video Shooter এজেন্ট (LangGraph StateGraph): PixiJS দিয়ে প্রতিটি দৃশ্যের (শব্দহীন) ভিডিও।
+"""Video Shooter এজেন্ট (LangGraph StateGraph): Remotion দিয়ে প্রতিটি দৃশ্যের (শব্দহীন) ভিডিও।
 
-direct (_llm: প্রতি দৃশ্যের ভঙ্গি/ইফেক্ট) → timeline → shoot (Chromium + PixiJS → ffmpeg) → verify ─(বাদ পড়লে আবার)→ shoot
+direct (_llm: প্রতি দৃশ্যের ভঙ্গি/ইফেক্ট) → timeline → shoot (Remotion → mp4) → verify ─(বাদ পড়লে আবার)→ shoot
 """
-import os, copy, json, math, time, base64, hashlib, subprocess, traceback
+import os, copy, json, math, hashlib, subprocess, traceback
 from typing import TypedDict
 import numpy as np
-import requests
 from llm import _llm
 from job import duration
 from timeline import timeline_validator as tv
 from behaviors import library
 from qa import animation_checks
 import scene_planner
+import remotion_render
+import motion_spec
 
 E = os.environ.get
 BASE = os.path.dirname(os.path.abspath(__file__))
 import frame
 W, H = frame.size()
 FPS, ANIM_FPS = 30, 12
-PIXI_VERSION = "8.23.0"
-PIXI_URL = f"https://cdn.jsdelivr.net/npm/pixi.js@{PIXI_VERSION}/dist/pixi.min.js"
 ORIGIN = "http://stage.local/"
 GESTURES = ("none", "nod", "jump", "shake", "lean", "bounce", "wave", "point", "raise_hands", "shrug")
 EFFECTS = ("none", "sparkle", "hearts", "rain", "vignette", "speed_lines")
@@ -49,18 +48,6 @@ def ids_for(plan, i):
         ids.append(sc["speaker"])
     return sorted(dict.fromkeys(ids), key=chars.index)[:3] or chars[:1]
 
-def pixi_js():
-    """PIXI_JS (নিজের ফাইল) → vendor/ → jsDelivr থেকে নির্দিষ্ট সংস্করণ নামানো"""
-    path = E("PIXI_JS") or os.path.join(BASE, "vendor", f"pixi-{PIXI_VERSION}.min.js")
-    if not os.path.exists(path):
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        r = requests.get(PIXI_URL, timeout=120)
-        r.raise_for_status()
-        with open(path + ".part", "wb") as f:
-            f.write(r.content)
-        os.replace(path + ".part", path)
-    return path
-
 # ---------------- গ্রাফের নোড ----------------
 class S(TypedDict, total=False):
     plan: dict; manifest: dict; auds: list; job: str; seed: int
@@ -74,32 +61,34 @@ def direct(s):
     if os.path.exists(store):
         with open(store, encoding="utf-8") as f:
             saved = json.load(f)
-    keys = [f"{x.get('emotion')}|{x.get('narration_bn')}" for x in scenes]
+    keys = [f"motion1|{x.get('emotion')}|{x.get('narration_bn')}" for x in scenes]
     rows = [{"i": i, "line": x.get("narration_bn"), "emotion": x.get("emotion")} for i, x in enumerate(scenes) if keys[i] not in saved]
     if rows:
         try:
             res = _llm('You direct a 2D cartoon. For each line pick one actor gesture and one light screen effect; use "none" often. '
-                       f'Gestures: {GESTURES}. Effects: {EFFECTS}. Return JSON {{"scenes": [{{"i": 0, "gesture": "none", "effect": "none"}}]}}. '
+                       f'Gestures: {GESTURES}. Effects: {EFFECTS}. {motion_spec.GUIDE} '
+                       'Return JSON {"scenes": [{"i": 0, "gesture": "none", "effect": "none", "motion": {...}}]}. '
                        f'Lines: {json.dumps(rows, ensure_ascii=False)}')
             for r in res.get("scenes", []):
                 i = r.get("i")
                 if isinstance(i, int) and 0 <= i < len(keys):
                     saved[keys[i]] = {"gesture": r.get("gesture") if r.get("gesture") in GESTURES else "none",
-                                      "effect": r.get("effect") if r.get("effect") in EFFECTS else "none"}
+                                      "effect": r.get("effect") if r.get("effect") in EFFECTS else "none",
+                                      "motion": motion_spec.clean(r.get("motion"), scenes[i].get("emotion"), i)}
             with open(store, "w", encoding="utf-8") as f:
                 json.dump(saved, f, ensure_ascii=False)
         except Exception as e:
             print("পরিচালনার পরামর্শ পাওয়া যায়নি, সাধারণ মান:", type(e).__name__)
-    return {"notes": [saved.get(k, {"gesture": "none", "effect": "none"}) for k in keys]}
+    return {"notes": [saved.get(k) or {"gesture": "none", "effect": "none", "motion": motion_spec.default(x.get("emotion"), i)}
+                      for i, (k, x) in enumerate(zip(keys, scenes))]}
 
 import live_props
 
 ANGLE_K = {"wide": .8, "medium": 1.0, "close": 1.25}
-MODULES = ("world/world_coordinates.js", "world/collision.js", "world/path_planner.js", "world/depth_sort.js",
+MODULES = ("scene_graph.js", "world/world_coordinates.js", "world/collision.js", "world/path_planner.js", "world/depth_sort.js",
            "interaction/object_state.js", "interaction/object_art.js", "animation/rig_adapter.js", "animation/character_controller.js",
            "camera/camera_controller.js", "timeline/timeline_runner.js", "animation/primitives.js", "animation/effects.js", "stage.js")
-PAGE = (f'<!doctype html><meta charset="utf-8"><body style="margin:0"><script>window.FRAME={{w:{W},h:{H}}}</script>'
-        '<script src="/pixi.js"></script>') + "".join(f'<script src="/{m}"></script>' for m in MODULES)
+PAGE = (f'<!doctype html><meta charset="utf-8"><body style="margin:0"><script>window.FRAME={{w:{W},h:{H}}}</script>') + "".join(f'<script src="/{m}"></script>' for m in MODULES)
 
 def add_timeline(plan, sc, spec, world):
     """action থাকলে (বা একই জায়গায় আগের বস্তু থাকলে) spec-এ timeline বসায়; কথা শুরুর আগের সময় = lead। ফল: যাচাইয়ের ভুল"""
@@ -197,7 +186,9 @@ def scene_spec(s, i):
             "tint": tint, "angle": angle, "camera": sc.get("camera") or "zoom_in", "emotion": emo_raw, "actors": actors, "props": props,
             "env": env, "speech": len(env) / ANIM_FPS, "words": sc["narration_bn"].split(), "emphasis": sc.get("emphasis", []),
             "bubble": sc.get("bubble") if isinstance(sc.get("bubble"), dict) else None,
-            "transition": sc.get("transition", "cut"), "seed": s["seed"] + i, **s["notes"][i]}
+            "transition": sc.get("transition", "cut"), "seed": s["seed"] + i, **s["notes"][i],
+            # Remotion-এর ঢোকার ট্রানজিশন থাকলে মঞ্চের পুরোনো ট্রানজিশন বাদ (দুবার না হয়)
+            **({"transition": "cut"} if (s["notes"][i].get("motion") or {}).get("enter", "none") != "none" else {})}
 
 # ---------------- ধাপ ১: পুরো প্ল্যান (আঁকার আগে সব দৃশ্য বানানো ও যাচাই) ----------------
 def _attempt(s, i, base, world, actions, probe):
@@ -282,7 +273,7 @@ def timeline(s):
 
 def _clip_path(s, spec):
     code = b""
-    for m in MODULES:
+    for m in (*MODULES, *remotion_render.SOURCES):          # রেন্ডারার বদলালেও নতুন ক্লিপ
         with open(os.path.join(BASE, m), "rb") as f:
             code += f.read()
     code += f"{W}x{H}".encode()                         # রেশিও বদলালে পুরোনো ক্লিপ ব্যবহার হবে না
@@ -304,8 +295,11 @@ def _with_urls(spec, files):
         item["sheet"] = [url(png), url(data)]
     return out
 
+def font_path():
+    return E("FONT_PATH") or next((f for f in FONTS if os.path.exists(f)), None)
+
 class _Browser:
-    """Chromium + stage পাতা; প্ল্যান যাচাই ও আঁকা দুটোই এটা দিয়ে"""
+    """Chromium + stage পাতা; প্ল্যান যাচাই (না এঁকে মাপা) এটা দিয়ে, আঁকা Remotion-এ"""
     def __init__(self):
         self.pw = self.browser = None
         self.files = {}
@@ -321,10 +315,9 @@ class _Browser:
     def page(self, spec, errors):
         if not self.browser:                                   # দরকার না হলে ব্রাউজার খোলেই না
             from playwright.sync_api import sync_playwright
-            self.lib = pixi_js()
-            self.font = E("FONT_PATH") or next((f for f in FONTS if os.path.exists(f)), None)
+            self.font = font_path()
             self.pw = sync_playwright().start()
-            self.browser = self.pw.chromium.launch(args=["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"])
+            self.browser = self.pw.chromium.launch()
         page = self.browser.new_page(viewport={"width": W, "height": H})
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.route(ORIGIN + "**", self.serve)
@@ -340,7 +333,7 @@ class _Browser:
         u = route.request.url[len(ORIGIN):]
         if u == "":
             return route.fulfill(content_type="text/html", body=PAGE)
-        path = {"pixi.js": self.lib, "font.ttf": self.font, **{m: os.path.join(BASE, m) for m in MODULES}}.get(u) or self.files.get(u[2:])
+        path = {"font.ttf": self.font, **{m: os.path.join(BASE, m) for m in MODULES}}.get(u) or self.files.get(u[2:])
         if path and os.path.exists(path):
             kind = {".js": "text/javascript", ".json": "application/json", ".png": "image/png", ".jpg": "image/jpeg"}
             return route.fulfill(path=path, content_type=kind.get(os.path.splitext(path)[1], "application/octet-stream"))
@@ -362,44 +355,22 @@ class Prober(_Browser):
             return {**{k: "pass" for k in animation_checks.KEYS}, "rig": "fail", "issues": [why]}
 
 # ---------------- ধাপ ২: প্ল্যান অনুযায়ী শুধু আঁকা ----------------
+def record(jobs, budget, step=1, crf=20, preset="medium"):
+    """jobs: [(spec, out.mp4)] → Remotion"""
+    files = {}
+    remotion_render.render([(_with_urls(spec, files), out) for spec, out in jobs], files, MODULES, font_path(),
+                           (W, H), ORIGIN, budget, step=step, crf=crf, preset=preset)
+
 def shoot(s):
-    """যে দৃশ্যের ক্লিপ নেই শুধু সেগুলো: PixiJS-এ ফ্রেম এঁকে ffmpeg-এ পাঠানো"""
+    """যে দৃশ্যের ক্লিপ নেই শুধু সেগুলো: Remotion-এ রেন্ডার"""
     paths = [_clip_path(s, sp) for sp in s["specs"]]
     checks = s.get("checks") or [None] * len(paths)
     todo = [(sp, p, qa) for sp, p, qa in zip(s["specs"], paths, checks) if not os.path.exists(p)]
     if todo:
-        with _Browser() as studio:
-            budget, began = float(E("RENDER_BUDGET_MIN") or 80) * 60, time.time()
-            for spec, out, qa in todo:
-                if time.time() - began > budget:               # যা হয়েছে থাকে; পরের রানে বাকিটা
-                    raise RuntimeError("রেন্ডারের সময়-সীমা শেষ")
-                started, errors, ff, page = time.time(), [], None, None
-                try:
-                    page = studio.page(spec, errors)
-                    with open(out + ".json", "w", encoding="utf-8") as f:
-                        json.dump({"lead": spec.get("lead", 0), "qa": qa}, f, ensure_ascii=False)
-                    ff = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "image2pipe", "-framerate", str(FPS), "-i", "-",
-                                           "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p", "-r", str(FPS),
-                                           "-f", "mp4", out + ".part"], stdin=subprocess.PIPE, stderr=subprocess.PIPE)
-                    for k in range(spec["frames"]):
-                        data = page.evaluate("k => window.stage.frame(k)", k)
-                        ff.stdin.write(base64.b64decode(data.split(",", 1)[1]))
-                    ff.stdin.close()
-                    code = ff.wait()
-                    err = (ff.stderr.read() or b"").decode("utf-8", "replace").strip()
-                    if code != 0:
-                        raise RuntimeError(f"ffmpeg exit {code}: {err[-500:]}")
-                    os.replace(out + ".part", out)
-                    print(f"দৃশ্য {os.path.basename(out)}: {spec['frames']} ফ্রেম, {time.time() - started:.0f}s")
-                except Exception as e:
-                    print("দৃশ্য শ্যুট ব্যর্থ:", type(e).__name__, str(e)[:400], "; ".join(errors[-3:]))
-                    with open(out + ".error.json", "w", encoding="utf-8") as ef:
-                        json.dump({"error": type(e).__name__, "message": str(e), "page_errors": errors}, ef, ensure_ascii=False, indent=2)
-                    if ff:
-                        ff.kill()
-                finally:
-                    if page:
-                        page.close()
+        for spec, out, qa in todo:
+            with open(out + ".json", "w", encoding="utf-8") as f:
+                json.dump({"lead": spec.get("lead", 0), "qa": qa}, f, ensure_ascii=False)
+        record([(spec, out) for spec, out, _ in todo], float(E("RENDER_BUDGET_MIN") or 80) * 60)
     return {"clips": paths, "tries": s["tries"] + 1}
 
 def verify(s):
@@ -408,7 +379,7 @@ def verify(s):
             os.remove(p)
     missing = [i for i, p in enumerate(s["clips"]) if not os.path.exists(p)]
     if missing and s["tries"] >= 2:
-        raise RuntimeError(f"PixiJS দৃশ্য বানানো যায়নি: {missing}")
+        raise RuntimeError(f"Remotion দৃশ্য বানানো যায়নি: {missing}")
     return {}
 
 def again(s):

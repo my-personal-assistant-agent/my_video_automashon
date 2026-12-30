@@ -6,7 +6,7 @@ from learning import knowledge, strategy
 from tools import audio_tools as voice
 from llm import _llm
 
-FORMATS = ("cutout",)     # একটাই ভিডিও ব্যবস্থা: ছবির চরিত্র + PixiJS
+FORMATS = ("cutout",)     # একটাই ভিডিও ব্যবস্থা: ছবির চরিত্র + Remotion
 TOONS = FORMATS
 MODES = ("jokes_compilation", "explainer", "story", "poem", "skit", "motivation", "info")
 MOODS = ("romantic", "sad", "motivational", "devotional", "story", "thriller", "funny")

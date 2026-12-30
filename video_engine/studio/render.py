@@ -1,5 +1,5 @@
-"""অডিও (আগে), প্রিভিউ ও ফাইনাল রেন্ডার। আঁকে পুরোনো stage.js, explicit মোডে।"""
-import os, json, base64, subprocess
+"""অডিও (আগে), প্রিভিউ ও ফাইনাল রেন্ডার। আঁকে stage.js explicit মোডে, রেন্ডার করে Remotion।"""
+import os, json, subprocess
 from behaviors import registry
 from job import duration
 from .project import digest, write, read
@@ -93,28 +93,24 @@ def probe_errors(qa, timeline):
     """আসল আঁকা ফ্রেমের মাপে ধরা ভুল (হাত পৌঁছায়নি, ফ্রেমের বাইরে ইত্যাদি)"""
     return [{"code": "render", "at": "probe", "message": m, "t": None, "who": None} for m in qa["issues"]]
 
-def _record(out, studio, spec_, preview, audio):
-    step = 3 if preview else 1
+def _probe(studio, spec_):
+    """আঁকা ফ্রেমের মাপ (QA) → ভুলের তালিকা"""
+    from qa import animation_checks
     errors = []
     page = studio.page(spec_, errors)
     try:
-        from qa import animation_checks
         qa = animation_checks.check([page.evaluate("k => window.stage.probe(k)", k) for k in animation_checks.sample_frames(spec_["frames"])], spec_["timeline"])
-        vf = ["-vf", f"scale={PREVIEW_W}:-2"] if preview else []
-        ff = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "image2pipe", "-framerate", f"{FPS / step}", "-i", "-", "-i", audio,
-                               *vf, "-c:v", "libx264", "-preset", "veryfast" if preview else "medium", "-crf", "30" if preview else "20",
-                               "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", "-f", "mp4", out + ".part"], stdin=subprocess.PIPE)
-        for k in range(0, spec_["frames"], step):
-            ff.stdin.write(base64.b64decode(page.evaluate("k => window.stage.frame(k)", k).split(",", 1)[1]))
-        ff.stdin.close()
-        if ff.wait() != 0:
-            raise RuntimeError("ffmpeg ব্যর্থ")
         if errors:
             raise RuntimeError("মঞ্চের ভুল: " + "; ".join(errors[-3:]))
-        os.replace(out + ".part", out)
         return probe_errors(qa, spec_["timeline"])
     finally:
         page.close()
+
+def _mux(video, audio, out, preview):
+    """Remotion-এর শব্দহীন ভিডিও + শটের শব্দ (প্রিভিউ ছোট করে)"""
+    codec = ["-vf", f"scale={PREVIEW_W}:-2", "-c:v", "libx264", "-preset", "veryfast", "-crf", "30", "-pix_fmt", "yuv420p"] if preview else ["-c:v", "copy"]
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", video, "-i", audio, *codec, "-c:a", "aac", "-shortest", "-f", "mp4", out + ".part"], check=True)
+    os.replace(out + ".part", out)
 
 def render(p, ids, preview):
     import video_shuter as vs
@@ -130,14 +126,26 @@ def render(p, ids, preview):
             report[sid] = res["errors"]
             continue
         ready.append((sid, shot, res, spec(p, shot, res, assets(p.path("processed"), shot, p))))
+    jobs = []
     with vs._Browser() as studio:
         for sid, shot, res, sp in ready:
             audio, out = os.path.join(folder, sid + ".wav"), os.path.join(folder, sid + ".mp4")
             shot_audio(res, audio)
-            report[sid] = _record(out, studio, sp, preview, audio)
+            report[sid] = _probe(studio, sp)
+            jobs.append((sp, os.path.join(folder, sid + ".silent.mp4"), audio, out))
             clips.append(out)
             if preview:
                 state[sid] = {"hash": digest(shot, p.story()), "errors": report[sid]}
+    if jobs:
+        for job in jobs:                                   # পুরোনো ক্লিপ যেন নতুন বলে ধরা না হয়
+            if os.path.exists(job[1]):
+                os.remove(job[1])
+        vs.record([(j[0], j[1]) for j in jobs], 80 * 60, step=3 if preview else 1, preset="veryfast" if preview else "medium")
+        for _, silent, audio, out in jobs:
+            if not os.path.exists(silent):
+                raise RuntimeError(f"রেন্ডার ব্যর্থ: {silent}.error.json দেখুন")
+            _mux(silent, audio, out, preview)
+            os.remove(silent)
     if preview:
         write(p.path("preview", "state.json"), state)
     return clips, report

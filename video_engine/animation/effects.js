@@ -11,11 +11,11 @@
     const g = c.getContext("2d"), grad = g.createRadialGradient(64, 64, 2, 64, 64, 63);
     grad.addColorStop(0, "rgba(255,255,255,1)"); grad.addColorStop(.45, "rgba(255,255,255,.75)"); grad.addColorStop(1, "rgba(255,255,255,0)");
     g.fillStyle = grad; g.fillRect(0, 0, 128, 128);
-    const tex = PIXI.Texture.from(c), top = new PIXI.Container(), lines = new PIXI.Graphics(), marks = new PIXI.Graphics(), pool = [];
+    const tex = S2D.Texture.from(c), top = new S2D.Container(), lines = new S2D.Graphics(), marks = new S2D.Graphics(), pool = [];
     top.addChild(lines);
     let used = 0;
     const dot = (x, y, size, tint, alpha, blend = "normal") => {
-      if (!pool[used]) { const s = new PIXI.Sprite(tex); s.anchor.set(.5); top.addChild(s); pool.push(s); }
+      if (!pool[used]) { const s = new S2D.Sprite(tex); s.anchor.set(.5); top.addChild(s); pool.push(s); }
       const s = pool[used++];
       s.visible = true; s.position.set(x, y); s.scale.set(size / 64); s.tint = tint; s.alpha = alpha; s.blendMode = blend;
     };

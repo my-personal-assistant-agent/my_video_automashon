@@ -1,4 +1,4 @@
-"""LLM ও ইন্টারনেট ছাড়া (PIXI_JS দিলে) রেসিপির আসল রেন্ডার: asset পাইপলাইনের নোড + video_shuter-এর timeline ও shoot।
+"""LLM ও ইন্টারনেট ছাড়া রেসিপির আসল রেন্ডার: asset পাইপলাইনের নোড + video_shuter-এর timeline ও shoot।
 চালাতে: python -m tests.demo_scene <ফোল্ডার> [রেসিপি ...]"""
 import os, sys, json, subprocess, tempfile
 from PIL import Image, ImageDraw

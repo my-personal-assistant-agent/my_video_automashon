@@ -1,6 +1,6 @@
 # বাংলা শর্টস ভিডিও ইঞ্জিন (v42)
 
-একটাই ভিডিও ব্যবস্থা: ছবির চরিত্র/ব্যাকগ্রাউন্ড → PixiJS অ্যানিমেশন → mp4। সব এজেন্ট LangGraph `StateGraph` (ReAct নয়)।
+একটাই ভিডিও ব্যবস্থা: ছবির চরিত্র/ব্যাকগ্রাউন্ড → Remotion অ্যানিমেশন → mp4। সব এজেন্ট LangGraph `StateGraph` (ReAct নয়)।
 
 ```
 video_engine/
@@ -12,7 +12,9 @@ video_engine/
   researcher.py         learning workflow: own_videos → public_viral → study → profile
   analyst.py             learning workflow: load → sort_own → sort_public → brief
   writer.py             গ্রাফ: outline → dialogue → check (Groq gpt-oss-120b)
-  stage.js              PixiJS মঞ্চ (video_shuter চালায়)
+  stage.js, scene_graph.js  মঞ্চের হিসাব (কে কোথায়)
+  motion_spec.py        এজেন্টের Remotion মোশন: বিকল্প ও যাচাই
+  remotion/             React কম্পোনেন্ট: দৃশ্য, ক্যাপশন, মোশন (remotion_render.py চালায়)
   video_render.py       গ্রাফ: voice_track → join_video → mix_master → finalize
   llm.py                _llm(): Gemini + Grok/Groq, গতিসীমা
   agent.py natok.py design.py judge.py compliance.py    পরিকল্পনা ও যাচাই
@@ -26,11 +28,13 @@ learning_pipeline/      আলাদা learning producer: retention + versioned
 
 ## চালানো
 `.env.example` থেকে `.env` বানিয়ে `bash run.sh`। GitHub Actions-এ পুরো `.env` থাকে `APP_ENV` secret-এ।
-লাগে: ffmpeg, Noto Bengali ফন্ট, Playwright Chromium। PixiJS প্রথমবার jsDelivr থেকে `vendor/`-এ নামে (বা `PIXI_JS=/path/pixi.min.js`)।
+লাগে: ffmpeg, Noto Bengali ফন্ট, Playwright Chromium, Node.js 18+। Remotion প্রথমবার `npm install` ও নিজের headless ব্রাউজার নামায়।
+ঐচ্ছিক সেটিং: `REMOTION_CONCURRENCY` (ডিফল্ট ১), `REMOTION_BROWSER=/path/chrome-headless-shell`।
+লাইসেন্স: Remotion ব্যক্তি ও ৩ জন পর্যন্ত প্রতিষ্ঠানের জন্য ফ্রি; বড় প্রতিষ্ঠানের company license লাগে (remotion.dev/license)।
 
 ## কাজের ভাগ
 - বিকেল ৪টা: `learning_pipeline.run` HF data pull → researcher → analyst → duplicate/low-value cleanup → `knowledge/manifest.json`, `knowledge/brief.json`, `knowledge/knowledge.json` এবং skills publish।
-- রাত ৮টা: `video_engine` সর্বশেষ valid knowledge/skills read-only ভাবে নেয় → writer → asset_processing → PixiJS → video_render → judge → upload। Production learning data pull/push বা skill mutation করে না।
+- রাত ৮টা: `video_engine` সর্বশেষ valid knowledge/skills read-only ভাবে নেয় → writer → asset_processing → Remotion → video_render → judge → upload। Production learning data pull/push বা skill mutation করে না।
 - Learning ব্যর্থ হলে আগের `last-known-good` snapshot এবং repo-র seed playbook/skills ব্যবহার করা হয়।
 - হাতে learning চালানো: `PYTHONPATH=video_engine python -m learning_pipeline.run`
 

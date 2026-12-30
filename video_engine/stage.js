@@ -1,4 +1,5 @@
-/* PixiJS (v8) মঞ্চ: load(spec) একবার, তারপর frame(k) প্রতি ফ্রেমে JPEG (data URL) ফেরত দেয়। সব নড়াচড়া k থেকে হিসাব, তাই ফল প্রতিবার এক। */
+/* মঞ্চের হিসাব: load(spec) একবার, তারপর frame(k) সেই ফ্রেমের দৃশ্য-কাঠামো সাজায় (আঁকে React)। সব নড়াচড়া k থেকে হিসাব, তাই ফল প্রতিবার এক।
+   ফ্রেমের সময় ও mp4 Remotion-এর (remotion/)। */
 (() => {
   const { w: W, h: H } = window.FRAME || { w: 1080, h: 1920 }, FPS = 30, ANIM = 12, WIDE = W > H;
   const ANGLE_K = { wide: .8, medium: 1, close: 1.25 }, COUNT_K = { 1: 1, 2: .9, 3: .78 };
@@ -12,28 +13,28 @@
   const rand = seed => () => (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296;
 
   async function sheet([png, json]) {
-    const texture = await PIXI.Assets.load(png);
+    const texture = await S2D.Assets.load(png);
     const data = await (await fetch(json)).json();
-    const s = new PIXI.Spritesheet(texture, data);
+    const s = new S2D.Spritesheet(texture, data);
     await s.parse();
     return s.textures;
   }
 
   function sprite(tex, px, py) {
-    const s = new PIXI.Sprite(tex);
+    const s = new S2D.Sprite(tex);
     s.anchor.set(px / tex.width, py / tex.height);
     return s;
   }
 
   // ---------------- নড়াচড়া করা SVG প্রপ ----------------
   async function liveProp(p) {
-    const { w, h, layers } = p.live, node = new PIXI.Container(), inner = new PIXI.Container(), moving = [];
+    const { w, h, layers } = p.live, node = new S2D.Container(), inner = new S2D.Container(), moving = [];
     node.addChild(inner);
     for (const L of layers) {
       const img = new Image();
       img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(L.svg);
       await img.decode();
-      const s = new PIXI.Sprite(PIXI.Texture.from(img));
+      const s = new S2D.Sprite(S2D.Texture.from(img));
       s.width = w; s.height = h;
       const base = { x: s.scale.x, y: s.scale.y };
       s.pivot.set(L.px / base.x, L.py / base.y);          // জোড়ার বিন্দু ঘিরে ঘোরা/বড় হওয়া
@@ -75,11 +76,11 @@
     const img = new Image();
     img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(def.svg);
     await img.decode();
-    const back = new PIXI.Container(), s = new PIXI.Sprite(PIXI.Texture.from(img));
+    const back = new S2D.Container(), s = new S2D.Sprite(S2D.Texture.from(img));
     s.width = def.size[0] * 1000; s.height = def.size[1] * 1000;
     s.position.set(-def.size[0] * 500, -def.size[1] * 1000);
     back.addChild(s);
-    return { back, front: new PIXI.Container() };
+    return { back, front: new S2D.Container() };
   }
 
   // built-in action: চরিত্রের নিজের অংশ দেখানো/লুকানো/ঘোরানো/সরানো; প্রতি ফ্রেমে শুধু t থেকে
@@ -101,29 +102,27 @@
     S = spec;
     talkCaps = [];
     try {
-      const face = new FontFace("bn", "url(/font.ttf)");
+      const face = new FontFace("bn", `url(${window.FONT_URL || "/font.ttf"})`);
       document.fonts.add(await face.load());
     } catch (e) { /* সিস্টেম ফন্ট */ }
-    app = new PIXI.Application();
-    await app.init({ width: W, height: H, background: 0x000000, antialias: true, autoStart: false,
-                     preference: "webgl", preserveDrawingBuffer: true });
-    document.body.appendChild(app.canvas);
+    app = new S2D.Application();
+    await app.init();
 
-    world = new PIXI.Container();
+    world = new S2D.Container();
     app.stage.addChild(world);
-    bg = new PIXI.Sprite(await PIXI.Assets.load(S.bg));
+    bg = new S2D.Sprite(await S2D.Assets.load(S.bg));
     bg.tint = S.tint;
     world.addChild(bg);
-    lamps = new PIXI.Container();                        // রাতের আলো: ব্যাকগ্রাউন্ডের রং-বদল এতে পড়ে না
+    lamps = new S2D.Container();                        // রাতের আলো: ব্যাকগ্রাউন্ডের রং-বদল এতে পড়ে না
     world.addChild(lamps);
-    const layer = new PIXI.Container();
+    const layer = new S2D.Container();
     layer.sortableChildren = true;
     world.addChild(layer);
-    front = new PIXI.Container();                        // পরিবেশের যে অংশ চরিত্রের সামনে
+    front = new S2D.Container();                        // পরিবেশের যে অংশ চরিত্রের সামনে
     world.addChild(front);
     scenery = [];
     for (const L of S.scenery || []) {
-      const s = new PIXI.Sprite(await PIXI.Assets.load(L.png));
+      const s = new S2D.Sprite(await S2D.Assets.load(L.png));
       s.pivot.set(L.px - L.x, L.py - L.y);
       s.position.set(L.px, L.py);
       if (L.front) s.tint = S.tint;                      // bg-র সন্তান রং এমনিতেই পায়
@@ -162,12 +161,12 @@
       world.addChild(FX.top);
     }
     for (const a of S.actors) {
-      const tex = await sheet(a.sheet), shadow = new PIXI.Graphics(), views = {};
+      const tex = await sheet(a.sheet), shadow = new S2D.Graphics(), views = {};
       const make = R => {
-        const root = new PIXI.Container(), nodes = { root };
+        const root = new S2D.Container(), nodes = { root };
         root.sortableChildren = true;
         for (const p of R.parts) {                       // অভিভাবক আগে আসে
-          const node = new PIXI.Container(), img = sprite(tex[p.frame], ...p.pivot);
+          const node = new S2D.Container(), img = sprite(tex[p.frame], ...p.pivot);
           node.sortableChildren = true;
           img.tint = S.tint;
           node.addChild(img);
@@ -180,13 +179,13 @@
         }
         let mouth = null;
         if (R.mouth) {
-          mouth = new PIXI.Graphics().ellipse(0, 0, 1, 1).fill(0x46122a);
+          mouth = new S2D.Graphics().ellipse(0, 0, 1, 1).fill(0x46122a);
           mouth.position.set(...R.mouth);
           mouth.zIndex = 1;
           nodes.head.addChild(mouth);
         }
         const lids = (R.eyes || []).map(([x, y, r]) => {
-          const g = new PIXI.Graphics().ellipse(0, 0, r * 1.15, r).fill(R.skin)
+          const g = new S2D.Graphics().ellipse(0, 0, r * 1.15, r).fill(R.skin)
             .moveTo(-r, r * .1).lineTo(r, r * .1).stroke({ width: Math.max(2, r * .22), color: 0x2a1a14 });
           g.position.set(x, y);
           g.tint = S.tint;
@@ -204,7 +203,7 @@ return { rig: R, root, nodes, mouth, lids };
       actors.push({ ...a, ...views.front, views, shadow });
     }
 
-    fx = new PIXI.Container();
+    fx = new S2D.Container();
     app.stage.addChild(fx);
     makeEffect();
     caption = makeCaption();
@@ -216,7 +215,7 @@ return { rig: R, root, nodes, mouth, lids };
     }
     bubble = makeBubble();
     app.stage.addChild(bubble.box);
-    veil = new PIXI.Graphics().rect(0, 0, W, H).fill(S.transition === "flash" ? 0xffffff : 0x000000);
+    veil = new S2D.Graphics().rect(0, 0, W, H).fill(S.transition === "flash" ? 0xffffff : 0x000000);
     app.stage.addChild(veil);
     await document.fonts.ready;
     return true;
@@ -226,14 +225,14 @@ return { rig: R, root, nodes, mouth, lids };
     const r = rand(S.seed + 11), kind = S.effect;
     if (kind === "vignette") {
       for (let i = 0; i < 14; i++) {
-        const g = new PIXI.Graphics().rect(i * 9, i * 9, W - i * 18, H - i * 18).stroke({ width: 18, color: 0x000000, alpha: .28 * (1 - i / 14) });
+        const g = new S2D.Graphics().rect(i * 9, i * 9, W - i * 18, H - i * 18).stroke({ width: 18, color: 0x000000, alpha: .28 * (1 - i / 14) });
         fx.addChild(g);
       }
       return;
     }
     if (kind === "none") return;
     for (let i = 0; i < 36; i++) {
-      const g = new PIXI.Graphics();
+      const g = new S2D.Graphics();
       if (kind === "rain") g.rect(0, 0, 3, 46).fill({ color: 0xbfd8ff, alpha: .6 });
       else if (kind === "hearts") g.circle(-9, 0, 11).circle(9, 0, 11).poly([-19, 4, 19, 4, 0, 26]).fill({ color: 0xff5c8a, alpha: .85 });
       else if (kind === "speed_lines") g.rect(0, 0, 220, 4).fill({ color: 0xffffff, alpha: .5 });
@@ -255,20 +254,20 @@ return { rig: R, root, nodes, mouth, lids };
   }
 
   function makeCaption(words = S.words) {
-    const box = new PIXI.Container(), style = { fontFamily: "bn, sans-serif", fontSize: WIDE ? 52 : 64, padding: 12 };
+    const box = new S2D.Container(), style = { fontFamily: "bn, sans-serif", fontSize: WIDE ? 52 : 64, padding: 12 };
     const space = 18, max = WIDE ? 1500 : 860, line = WIDE ? 76 : 108;
     const rows = [[]];
     let used = 0;
     for (const w of words) {
       const hot = S.emphasis.some(e => e && w.includes(e));
-      const t = new PIXI.Text({ text: w, style: { ...style, fill: hot ? 0xffd60a : 0xffffff } });
+      const t = new S2D.Text({ text: w, style: { ...style, fill: hot ? 0xffd60a : 0xffffff } });
       if (used && used + space + t.width > max) { rows.push([]); used = 0; }
       used += (used ? space : 0) + t.width;
       rows[rows.length - 1].push(t);
     }
     const widths = rows.map(r => r.reduce((n, t) => n + t.width, 0) + space * (r.length - 1));
     const bw = Math.max(...widths) + 90, bh = rows.length * line + 40, top = (WIDE ? H - 28 : H - 160) - bh;              // চওড়া ফ্রেমে একদম নিচে, পা ঢাকে না
-    box.addChild(new PIXI.Graphics().roundRect((W - bw) / 2, top, bw, bh, 36).fill({ color: 0x0a0a14, alpha: .75 }));
+    box.addChild(new S2D.Graphics().roundRect((W - bw) / 2, top, bw, bh, 36).fill({ color: 0x0a0a14, alpha: .75 }));
     rows.forEach((row, i) => {
       let x = (W - widths[i]) / 2;
       for (const t of row) {
@@ -282,9 +281,9 @@ return { rig: R, root, nodes, mouth, lids };
   }
 
   function makeBubble() {
-    const box = new PIXI.Container();
-    const bg = new PIXI.Graphics();
-    const text = new PIXI.Text({ text: "", style: { fontFamily: "bn, sans-serif", fontSize: 46, fill: 0x161616,
+    const box = new S2D.Container();
+    const bg = new S2D.Graphics();
+    const text = new S2D.Text({ text: "", style: { fontFamily: "bn, sans-serif", fontSize: 46, fill: 0x161616,
       align: "center", wordWrap: true, wordWrapWidth: 430, padding: 8 } });
     text.anchor.set(.5);
     box.addChild(bg, text);
@@ -779,7 +778,7 @@ return { rig: R, root, nodes, mouth, lids };
         for (const v of Object.values(a.views)) v.root.mask = null;
         if (a.clip) a.clip.visible = false;
         if (!door || !door.screen) continue;
-        if (!a.clip) { a.clip = new PIXI.Graphics(); a.root.parent.addChild(a.clip); }
+        if (!a.clip) { a.clip = new S2D.Graphics(); a.root.parent.addChild(a.clip); }
         const { x, y, unit } = door.screen, w = door.def.size[0] * unit, h = door.def.size[1] * unit;
         a.clip.clear().rect(x - w / 2, y - h, w, h).fill(0xffffff);
         a.clip.visible = true;
@@ -790,13 +789,13 @@ return { rig: R, root, nodes, mouth, lids };
     animateScenery(t);
     updateBubble();
     moveEffect(t);
+    caption.visible = !S.motion;                          // motion থাকলে ক্যাপশন React-এর (Captions.jsx)
     caption.alpha = S.explicit ? 0 : clamp((t - (S.lead || 0) - .1) / .2, 0, 1);
     for (const c of talkCaps) c.box.visible = t >= c.d.t0 && t < c.d.t1;
     veil.alpha = S.transition === "flash" ? clamp(1 - t / .12, 0, 1) : S.transition === "fade" ? clamp(1 - t / .3, 0, 1) : 0;
-    world.filters = S.transition === "blur" && t < .2 ? [new PIXI.BlurFilter({ strength: 14 })] : null;
+    world.filters = S.transition === "blur" && t < .2 ? [new S2D.BlurFilter({ strength: 14 })] : null;
     app.render();
-    return app.canvas.toDataURL("image/jpeg", .92);
   }
 
-  window.stage = { load, frame, probe };
+  window.stage = { load, frame, probe, root: () => app.stage };
 })();
