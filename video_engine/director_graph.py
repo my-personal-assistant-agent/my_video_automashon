@@ -11,7 +11,7 @@ import job as p
 from tools import audio_tools as voice
 import asset_processing, video_shuter, video_render
 import writer, scene_planner, provenance, memory
-import frame, render_checks
+import frame
 from explainer import writer as explainer_writer, render as explainer_render, animator
 from learning import skills, profile
 from job import duration
@@ -83,8 +83,7 @@ def ingest(s):
     board = store.safe_get("knowledge/scoreboard.json", {}) if store.enabled() else {}
     extra["creative_strategy"] = strategy.choose(board, fps)
     if store.enabled():
-        extra["creative_strategy"]["writer_profile"] = " ".join(filter(None, (
-            profile.load(store, profile.FILE, "writer"), profile.load(store, profile.VISUAL_FILE, "visual"))))
+        extra["creative_strategy"]["writer_profile"] = profile.brief(store.safe_get(profile.FILE, {}))
     print("আজকের কৌশল:", extra["creative_strategy"])
     return {"titles": titles, "report": report, "fingerprints": fps, "directives": directives,
             "extra": extra, "attempt": 0, "versions": [], "natok": nat or {}}
@@ -158,7 +157,6 @@ def render(s):
     if s["plan"].get("format") == "explainer":
         return explain_render(s)
     if "objects" not in s["plan"]:                         # কে কী করবে: একবারই
-        s["plan"]["visual_profile"] = profile.load(store, profile.VISUAL_FILE, "visual")
         s["plan"] = scene_planner.plan_actions(s["plan"])
     if E("VOICE_MODE", "narrator").lower() == "narrator":
         s["plan"]["voice_mode"] = "narrator"

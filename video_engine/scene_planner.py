@@ -78,8 +78,6 @@ def note_missing(types):
 
 SKILLS = ("environment_interaction", "character_acting", "scene_continuity", "camera_language")
 
-BATCH = 24      # এক অনুরোধে দৃশ্য; কোনো দৃশ্য আর কাটা পড়ে না
-
 def plan_actions(plan):
     if os.environ.get("SCENE_ACTIONS") == "0":
         return plan
@@ -99,21 +97,7 @@ def plan_actions(plan):
         "Objects belong to a location: copy the location string exactly; max 2 furniture objects per location.\n"
         "Return JSON {\"objects\": [{id, type, location, place: left|center|right, on, state}], "
         "\"scenes\": [{\"i\": 0, \"actions\": [{actor, type, target}]}]}.\n"
-        f"SKILLS:\n{skills.read(SKILLS, 3500)}\n" + (plan.get("visual_profile", "") + "\n" if plan.get("visual_profile") else ""))
-    res = {"objects": [], "scenes": [], "new_effects": []}
-    for start in range(0, len(lines), BATCH):
-        before = (f"Objects already placed (reuse their ids, do not add duplicates): {json.dumps(res['objects'], ensure_ascii=False)}\n"
-                  if res["objects"] else "")
-        part = _ask(prompt + before + f"SCENES: {json.dumps(lines[start:start + BATCH], ensure_ascii=False)}")
-        if part is None:
-            return plan
-        ids = {o.get("id") for o in res["objects"] if isinstance(o, dict)}
-        res["objects"] += [o for o in part.get("objects") or [] if isinstance(o, dict) and o.get("id") not in ids]
-        res["scenes"] += part["scenes"]
-        res["new_effects"] += part.get("new_effects") or []
-    return _apply(plan, res)
-
-def _ask(prompt):
+        f"SKILLS:\n{skills.read(SKILLS, 3500)}\nSCENES: {json.dumps(lines, ensure_ascii=False)[:6000]}")
     for attempt in range(3):
         try:
             res = _llm(prompt)
@@ -125,11 +109,8 @@ def _ask(prompt):
             if attempt == 2:
                 if os.environ.get("STRICT_ACTIONS") != "0":
                     raise RuntimeError("দৃশ্য-পরিকল্পনা ছাড়া ভিডিও বানানো হবে না (ছাড় দিতে STRICT_ACTIONS=0)")
-                return None
+                return plan
             time.sleep(30)
-    return res
-
-def _apply(plan, res):
     keep_effects(res)
     plan["objects"] = _objects(res)
     own = builtin_names(plan)

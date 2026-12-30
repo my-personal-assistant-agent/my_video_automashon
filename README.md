@@ -110,3 +110,14 @@ learning_pipeline/      আলাদা learning producer: retention + versioned
 - v42: পরিবেশের ভুল মাপে (`data-person="0"`) রান থামা বন্ধ; একটা দৃশ্যের হিসাব ভাঙলেও রান চলে; সবার-জন্য পশু-পাখির action-এ `neck`, `body`, `wing` নাড়ানো যায়; থামলে লগে পুরো traceback।
 - v41: আগে প্ল্যান, পরে আঁকা; ইচ্ছাকৃত লাফকে ভুল ধরা বন্ধ।
 - v40: Unified Behavior System, HF `assets/` থেকে সব এসেট।
+
+## v44: Studio (এজেন্ট JSON দিয়ে পরিচালনা করে)
+`video_engine/studio/`: খোঁজার টুল, শট JSON, অডিও-আগে, যাচাই, প্রিভিউ, HTML টাইমলাইন, ফাইনাল রেন্ডার। নিয়ম: `studio/AGENT.md`, `ACTION_RULES.md`।
+```bash
+cd video_engine
+python -m studio demo search '{"query": "village", "kind": "scene"}'
+python -m studio demo set_story @story.json
+python -m studio demo agent "রহিম আর ছাগলের ৩০ সেকেন্ডের মজার গল্প"   # ভেতরের এজেন্ট (LLM key লাগে)
+```
+বাইরের এজেন্টকে (Claude Code ইত্যাদি) `studio/AGENT.md` পড়তে দিলে সে একই CLI টুল চালাবে। ফল: `video_engine/studio_projects/<নাম>/`।
+দৈনিক স্বয়ংক্রিয় পাইপলাইন (`director_graph.py`) আগের মতোই; studio আলাদা।

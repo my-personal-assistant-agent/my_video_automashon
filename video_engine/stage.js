@@ -96,8 +96,10 @@
     }
   }
 
+  let talkCaps = [];
   async function load(spec) {
     S = spec;
+    talkCaps = [];
     try {
       const face = new FontFace("bn", "url(/font.ttf)");
       document.fonts.add(await face.load());
@@ -207,6 +209,11 @@ return { rig: R, root, nodes, mouth, lids };
     makeEffect();
     caption = makeCaption();
     app.stage.addChild(caption);
+    for (const d of S.explicit ? S.talk : []) {       // explicit: সংলাপ যখন, ক্যাপশন তখন
+      const box = makeCaption(d.words);
+      app.stage.addChild(box);
+      talkCaps.push({ box, d });
+    }
     bubble = makeBubble();
     app.stage.addChild(bubble.box);
     veil = new PIXI.Graphics().rect(0, 0, W, H).fill(S.transition === "flash" ? 0xffffff : 0x000000);
@@ -247,12 +254,12 @@ return { rig: R, root, nodes, mouth, lids };
     }
   }
 
-  function makeCaption() {
+  function makeCaption(words = S.words) {
     const box = new PIXI.Container(), style = { fontFamily: "bn, sans-serif", fontSize: WIDE ? 52 : 64, padding: 12 };
     const space = 18, max = WIDE ? 1500 : 860, line = WIDE ? 76 : 108;
     const rows = [[]];
     let used = 0;
-    for (const w of S.words) {
+    for (const w of words) {
       const hot = S.emphasis.some(e => e && w.includes(e));
       const t = new PIXI.Text({ text: w, style: { ...style, fill: hot ? 0xffd60a : 0xffffff } });
       if (used && used + space + t.width > max) { rows.push([]); used = 0; }
@@ -369,7 +376,8 @@ return { rig: R, root, nodes, mouth, lids };
     const R = a.rig, N = a.nodes, sit = st.sit;
     const side = a.viewName === "side";
     const flip = side ? st.facing === "left" : a.rig.facing !== "front" && st.walk > 0 && st.facing ? (R.facing === "left") === (st.facing === "right") : a.flip;
-    a.root.scale.set(flip ? -s : s, s);
+    const turned = S.explicit && !side && R.facing !== "front" && st.facing ? (R.facing === "left") === (st.facing === "right") : flip;
+    a.root.scale.set(turned ? -s : s, s);
     // বসা: শরীর আসনে নামে, সামনে থেকে উরু খাটো দেখায়
     let drop = 0;
     const thigh = V22.rig.at(R, "thigh_l"), shin = V22.rig.at(R, "shin_l");
@@ -418,7 +426,7 @@ return { rig: R, root, nodes, mouth, lids };
       const o = objects.find(q => q.id === st.reach.object), d = st.reach.arm;
       if (!o) return;
       const p = pointOn(o, st.reach.point, performanceTime, ...camNow);
-      const local = [(p[0] - a.root.x) / (flip ? -s : s) + st.reach.shake * 8, (p[1] - a.root.y) / s];
+      const local = [(p[0] - a.root.x) / (turned ? -s : s) + st.reach.shake * 8, (p[1] - a.root.y) / s];
       const ik = V22.rig.reach(R, d, local);
       blend("uarm_" + d, ik.uarm, st.reach.w);
       blend("farm_" + d, ik.farm, st.reach.w);
@@ -494,6 +502,7 @@ return { rig: R, root, nodes, mouth, lids };
       for (const [n, v] of Object.entries(posed)) if (N[n]) N[n].rotation = v;
       const off = P.offset(ops, a.id, t);
       a.root.x += off[0] * a.screen.h / a.tall; a.root.y += off[1] * a.screen.h / a.tall;
+      a.lift = off[1] * a.screen.h / a.tall;
       if (ops.some(o => o.who === a.id && o.kind === "move" && t >= o.t0 && t <= o.end)) a.root.rotation = 0;
       const shift = off[0] * a.screen.h / a.tall;
       ownParts(a, t);
@@ -603,7 +612,7 @@ return { rig: R, root, nodes, mouth, lids };
         plant = { key: d + g.step, x: (a.root.x + fx * a.root.scale.x - bg.x) / bg.width };
       }
       return { id: a.id, actions: st.active, view: a.viewName, plant, limbs: a.rig.limbs, u: st.u, v: st.v, x: a.root.x, y: a.root.y, h: sc.h, action: st.action, alpha: st.alpha, speaking: a.speaking && st.speaking,
-               foot_gap: (a.root.y + sc.hop - sc.base_y) / sc.h /* ইচ্ছাকৃত লাফ (অবাক/খুশি) ভুল নয় */, walk: st.walk, sit: st.sit, hand_err,
+               foot_gap: (a.root.y + sc.hop - sc.base_y - (S.explicit ? a.lift || 0 : 0)) / sc.h /* ইচ্ছাকৃত লাফ (অবাক/খুশি) ভুল নয় */, walk: st.walk, sit: st.sit, hand_err,
                blocked: st.walk > .5 && V22.collision.blocked(st.u, st.v, TL.obstacles) };
     }) };
   }
@@ -701,7 +710,7 @@ return { rig: R, root, nodes, mouth, lids };
         Object.assign(a, a.views[name]);
         a.viewName = name;
       }
-      const speaking = st ? (a.speaking && st.speaking) : a.speaking;
+      const speaking = S.explicit ? S.talk.some(d => d.actor === a.id && t >= d.t0 && t < d.t1) : st ? (a.speaking && st.speaking) : a.speaking;
       const depth = st ? V22.world.depthScale(st.v, S.ground) : 1;
       const hpx = person * COUNT_K[actors.length] * a.tall * depth, s = hpx / a.rig.height, say = speaking ? amp : 0;
       let x = a.x * W, walk = 0, hop = 0, dx = 0, tilt_ = Math.sin(tq * 1.3 + a.phase) * .02, squash = 1 + .012 * Math.sin(tq * 5.6 + a.phase);
@@ -713,11 +722,13 @@ return { rig: R, root, nodes, mouth, lids };
       }
       a.tall = a.tall || 1;
       let rock = Math.sin(tq * 9) * .05 * walk + Math.sin(tq * .9 + a.phase) * .012;
-      tilt_ += Math.sin(tq * 7 + a.phase) * say * .05;
-      if (["surprised", "excited", "scared"].includes(a.emotion) && tq < .45) hop = .09 * Math.sin(Math.PI * tq / .45) * hpx;
-      if (a.emotion === "sad") { tilt_ -= .09; squash *= .985; }
-      if (a.emotion === "funny") hop = Math.max(hop, Math.abs(Math.sin(tq * 8)) * .035 * hpx);
-      if (a.emotion === "angry" || a.emotion === "scared") dx = Math.sin(tq * 37 + a.phase) * .004 * hpx;
+      if (S.explicit) { tilt_ = 0; rock = Math.sin(tq * 9) * .05 * walk; }
+      else tilt_ += Math.sin(tq * 7 + a.phase) * say * .05;
+      const mood = S.explicit ? "neutral" : a.emotion;      // explicit: আবেগ শুধু চোখে
+      if (["surprised", "excited", "scared"].includes(mood) && tq < .45) hop = .09 * Math.sin(Math.PI * tq / .45) * hpx;
+      if (mood === "sad") { tilt_ -= .09; squash *= .985; }
+      if (mood === "funny") hop = Math.max(hop, Math.abs(Math.sin(tq * 8)) * .035 * hpx);
+      if (mood === "angry" || mood === "scared") dx = Math.sin(tq * 37 + a.phase) * .004 * hpx;
       if (a.speaking) {
         const g = S.gesture;
         if (g === "nod") tilt_ += Math.sin(tq * 8) * .07;
@@ -733,7 +744,7 @@ return { rig: R, root, nodes, mouth, lids };
       a.root.rotation = rock;
       a.root.zIndex = gy + 1;
       const N = a.nodes;
-      const angles = a.rig.limbs ? limbs(st ? { ...a, speaking } : a, tq, say, walk) : {};
+      const angles = a.rig.limbs ? limbs(S.explicit ? { ...a, speaking: false, emotion: "neutral" } : st ? { ...a, speaking } : a, tq, S.explicit ? 0 : say, walk) : {};
       if (st) pose(a, st, angles, s, x, y);
       for (const [name, angle] of Object.entries(angles)) if (N[name]) N[name].rotation = angle;
       if (N.torso) N.torso.scale.set(1, squash);
@@ -779,7 +790,8 @@ return { rig: R, root, nodes, mouth, lids };
     animateScenery(t);
     updateBubble();
     moveEffect(t);
-    caption.alpha = clamp((t - (S.lead || 0) - .1) / .2, 0, 1);
+    caption.alpha = S.explicit ? 0 : clamp((t - (S.lead || 0) - .1) / .2, 0, 1);
+    for (const c of talkCaps) c.box.visible = t >= c.d.t0 && t < c.d.t1;
     veil.alpha = S.transition === "flash" ? clamp(1 - t / .12, 0, 1) : S.transition === "fade" ? clamp(1 - t / .3, 0, 1) : 0;
     world.filters = S.transition === "blur" && t < .2 ? [new PIXI.BlurFilter({ strength: 14 })] : null;
     app.render();

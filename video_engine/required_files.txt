@@ -112,4 +112,13 @@ behaviors/library.py
 behaviors/scheduler.py
 behaviors/export.py
 learning/profile.py
-render_checks.py
+studio/__init__.py
+studio/__main__.py
+studio/agent.py
+studio/catalog.py
+studio/compiler.py
+studio/project.py
+studio/render.py
+studio/timeline_page.py
+studio/tools.py
+studio/AGENT.md
