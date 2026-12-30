@@ -5,6 +5,7 @@
             ─(৩ বার শেষ)→ সেরা সংস্করণ ≥ সীমা হলে upload, নইলে hold (আপলোড নয়, জানানো)
 """
 import os, sys, json, time, uuid, shutil, random
+from qa import render_checks
 from typing import TypedDict
 import design, judge, compliance, agent, natok, assets
 import job as p
